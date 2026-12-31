@@ -53,6 +53,7 @@ impl Fixture {
             cancel: cancel.clone(),
             level: level.clone(),
             device: None,
+            glossary: Vec::new(),
             events: events_tx,
         };
         let (load, ready) = mpsc::sync_channel::<Result<()>>(1);
@@ -240,6 +241,7 @@ fn stop_before_capture_start_never_opens_the_microphone() {
         cancel: Cancel::new(),
         level: Arc::new(AtomicU32::new(0)),
         device: None,
+        glossary: Vec::new(),
         events,
     };
     let result = run_job::<FakeCapture, _>(
@@ -349,6 +351,7 @@ fn dictate(
         cancel: session.cancel.clone(),
         level: session.level.clone(),
         device: None,
+        glossary: Vec::new(),
         events: tx,
     };
     let (heard_tx, heard) = mpsc::sync_channel(1);
@@ -464,6 +467,7 @@ fn the_model_stays_ready_as_long_as_the_setting_says() {
             cancel: Cancel::new(),
             level: Arc::new(AtomicU32::new(0)),
             device: None,
+            glossary: Vec::new(),
             events,
         };
         worker.send(Command::Transcribe(job, None)).unwrap();
@@ -516,6 +520,7 @@ fn a_slow_first_load_still_yields_the_words_with_no_error() {
         cancel: session.cancel.clone(),
         level: session.level.clone(),
         device: None,
+        glossary: Vec::new(),
         events: tx.clone(),
     };
     let worker = std::thread::spawn(move || {
@@ -615,6 +620,7 @@ fn quitting_frees_the_model_before_exit_mid_decode_or_mid_recording() {
             cancel: Cancel::new(),
             level: Arc::new(AtomicU32::new(0)),
             device: None,
+            glossary: Vec::new(),
             events,
         };
         worker.send(Command::Transcribe(job, None)).unwrap();
@@ -682,6 +688,7 @@ fn cancelling_a_long_decode_frees_the_worker_at_once() {
             cancel: session.cancel.clone(),
             level: session.level.clone(),
             device: None,
+            glossary: Vec::new(),
             events,
         };
         worker.send(Command::Transcribe(job, None)).unwrap();
@@ -735,6 +742,7 @@ fn a_switch_lets_the_loaded_model_go_and_removing_another_keeps_it() {
         cancel: Cancel::new(),
         level: Arc::new(AtomicU32::new(0)),
         device: None,
+        glossary: Vec::new(),
         events,
     };
     worker.send(Command::Transcribe(job, None)).unwrap();

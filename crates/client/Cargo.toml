@@ -28,6 +28,8 @@ reqwest.workspace = true
 sha2.workspace = true
 base64 = "0.22"
 async-trait.workspace = true
+tinyasr.workspace = true
+flate2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

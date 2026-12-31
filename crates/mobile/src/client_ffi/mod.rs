@@ -543,6 +543,35 @@ pub async fn normalize_prompt(
 }
 
 #[uniffi::export]
+pub fn tinyasr_status(models_dir: String) -> TinyAsrStatus {
+    zc::tinyasr::status(std::path::Path::new(&models_dir)).into()
+}
+
+#[uniffi::export]
+pub async fn tinyasr_download(models_dir: String) -> CoreResult<TinyAsrStatus> {
+    zc::tinyasr::download(std::path::Path::new(&models_dir))
+        .await
+        .map(Into::into)
+        .map_err(Into::into)
+}
+
+#[uniffi::export]
+pub fn tinyasr_remove(models_dir: String) -> CoreResult<()> {
+    zc::tinyasr::remove(std::path::Path::new(&models_dir)).map_err(Into::into)
+}
+
+#[uniffi::export]
+pub async fn tinyasr_transcribe_pcm16(
+    models_dir: String,
+    pcm_i16_le: Vec<u8>,
+    glossary: Vec<String>,
+) -> CoreResult<String> {
+    zc::tinyasr::transcribe_pcm16_le(std::path::Path::new(&models_dir), pcm_i16_le, glossary)
+        .await
+        .map_err(Into::into)
+}
+
+#[uniffi::export]
 pub fn workos_authorize_url(state: String) -> String {
     zc::auth::workos_authorize_url(&state)
 }

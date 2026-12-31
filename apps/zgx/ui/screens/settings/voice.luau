@@ -333,6 +333,7 @@ end
 local function cloud_key_row(): Node
 	return ui.show(has_cloud, ds.Settings.Group {
 		search.anchor("cloud_key", ds.Settings.Row {
+			stacked = true,
 			label = ui.t("settings.voice.cloud_key.label"),
 			badge = ui.show(function(): boolean
 				return cloud_key:get().configured == true
@@ -347,14 +348,15 @@ local function cloud_key_row(): Node
 				return ui.t("settings.voice.cloud_key.description_empty"):get()
 			end,
 			control = ui.row {
+				w_full = true,
 				gap = "$space.2",
 				items = "center",
 				ds.TextField {
 					value = key_draft,
-					label = ui.t("settings.voice.cloud_key.label"),
+					name = ui.t("settings.voice.cloud_key.label"),
 					password = true,
 					size = "sm",
-					w = 220,
+					grow = 1,
 					placeholder = function(): string
 						return if cloud_key:get().configured
 							then ui.t("settings.voice.cloud_key.placeholder_replace"):get()
@@ -417,7 +419,10 @@ local function keep_row(): Node
 end
 
 local ROUND = { moondream = true }
-local TINT = { ["provider-gemini"] = "$palette.blue.600" }
+local TINT = {
+	["provider-gemini"] = "$palette.blue.600",
+	["microphone"] = "$palette.emerald.600",
+}
 local function marks(list: { string }, size: number): Node
 	local overlap = math.floor(size * 0.3)
 	local cut = { x = size - overlap + size / 2, r = size / 2 + 1.5 }

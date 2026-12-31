@@ -13,6 +13,7 @@ use std::{
 
 mod cloud;
 mod resample;
+mod tinyasr_backend;
 
 pub use cloud::{
     CloudKeyStatus, CloudModel, call_gemini_json, clear_api_key as clear_cloud_api_key,
@@ -32,11 +33,15 @@ pub struct Artifact {
     pub repository: Option<String>,
     #[serde(default)]
     pub revision: Option<String>,
+    #[serde(default)]
+    pub remote_path: Option<String>,
 }
 #[derive(serde::Deserialize, Clone)]
 pub struct Manifest {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub backend: Option<String>,
     pub repository: String,
     pub revision: String,
     pub source: String,
@@ -109,6 +114,12 @@ pub fn retire_old_models(models: &Path) {
 }
 
 impl Manifest {
+    pub fn is_tinyasr(&self) -> bool {
+        self.backend.as_deref() == Some("tinyasr")
+    }
+    pub fn supports_cpu(&self) -> bool {
+        self.is_tinyasr() || cpu_supported()
+    }
     pub fn size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
@@ -172,7 +183,7 @@ impl Manifest {
                         "https://huggingface.co/{}/resolve/{}/{}",
                         file.repository.as_ref().unwrap_or(&self.repository),
                         file.revision.as_ref().unwrap_or(&self.revision),
-                        file.name
+                        file.remote_path.as_deref().unwrap_or(&file.name)
                     );
                     let result = async {
                         let mut response = tokio::select! {
@@ -232,6 +243,7 @@ enum Backend {
         language: Option<(transcribe_cpp::LangIdSession, Vec<String>)>,
         clean: bool,
     },
+    TinyAsr(tinyasr_backend::TinyAsrRecognizer),
     Cloud(cloud::GeminiClient),
 }
 
@@ -249,12 +261,17 @@ impl Recognizer {
         Self::load(dir)
     }
     pub fn load(dir: &Path) -> Result<Self> {
-        if !cpu_supported() {
+        let m = model_for(dir).context("No such speech model")?;
+        if !m.supports_cpu() {
             bail!(CPU_UNSUPPORTED)
         }
-        let m = model_for(dir).context("No such speech model")?;
         if !m.installed(dir) {
             bail!("Model is damaged. Remove it in Settings and download again.")
+        }
+        if m.is_tinyasr() {
+            return Ok(Self {
+                backend: Backend::TinyAsr(tinyasr_backend::TinyAsrRecognizer::load(dir, &m)?),
+            });
         }
         static LOGS: std::sync::Once = std::sync::Once::new();
         LOGS.call_once(transcribe_cpp::init_logging);
@@ -296,6 +313,15 @@ impl Recognizer {
         rate: u32,
         cancel: &Cancel,
     ) -> Result<String> {
+        self.transcribe_with_context(samples, rate, &[], cancel)
+    }
+    pub fn transcribe_with_context(
+        &mut self,
+        samples: Vec<f32>,
+        rate: u32,
+        glossary: &[String],
+        cancel: &Cancel,
+    ) -> Result<String> {
         if !(8_000..=192_000).contains(&rate) {
             bail!("Unsupported microphone sample rate")
         }
@@ -308,6 +334,7 @@ impl Recognizer {
         let samples = resample::for_model(samples, rate)?;
         match &mut self.backend {
             Backend::Cloud(client) => client.transcribe_until(&samples, cancel),
+            Backend::TinyAsr(rec) => rec.transcribe_until(&samples, glossary, cancel),
             Backend::Local {
                 session,
                 language,
@@ -610,6 +637,7 @@ struct Job {
     cancel: Cancel,
     level: Arc<AtomicU32>,
     device: Option<String>,
+    glossary: Vec<String>,
     events: std::sync::mpsc::SyncSender<Event>,
 }
 trait Recording {
@@ -764,10 +792,28 @@ pub fn keep_ready(time: Option<Duration>) {
 
 trait Model {
     fn transcribe(&mut self, samples: Vec<f32>, rate: u32, cancel: &Cancel) -> Result<String>;
+    fn transcribe_with_context(
+        &mut self,
+        samples: Vec<f32>,
+        rate: u32,
+        _glossary: &[String],
+        cancel: &Cancel,
+    ) -> Result<String> {
+        self.transcribe(samples, rate, cancel)
+    }
 }
 impl Model for Recognizer {
     fn transcribe(&mut self, samples: Vec<f32>, rate: u32, cancel: &Cancel) -> Result<String> {
         self.transcribe_until(samples, rate, cancel)
+    }
+    fn transcribe_with_context(
+        &mut self,
+        samples: Vec<f32>,
+        rate: u32,
+        glossary: &[String],
+        cancel: &Cancel,
+    ) -> Result<String> {
+        self.transcribe_with_context(samples, rate, glossary, cancel)
     }
 }
 
@@ -826,7 +872,10 @@ fn serve<C: Recording, M: Model>(
                     }
                     let model = &mut cached.as_mut().unwrap().1;
                     let cancel = job.cancel.clone();
-                    Ok(move |samples, rate| model.transcribe(samples, rate, &cancel))
+                    let glossary = job.glossary.clone();
+                    Ok(move |samples, rate| {
+                        model.transcribe_with_context(samples, rate, &glossary, &cancel)
+                    })
                 },
             )
         }))
@@ -860,6 +909,13 @@ pub struct Session {
 }
 impl Session {
     pub fn start(dir: std::path::PathBuf, device: Option<String>) -> Result<Self> {
+        Self::start_with_context(dir, device, Vec::new())
+    }
+    pub fn start_with_context(
+        dir: std::path::PathBuf,
+        device: Option<String>,
+        glossary: Vec<String>,
+    ) -> Result<Self> {
         let admission = BusyGuard::acquire()?;
         let sender = WORKER.get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(1);
@@ -886,6 +942,7 @@ impl Session {
                     cancel: cancel.clone(),
                     level: level.clone(),
                     device,
+                    glossary,
                     events: tx,
                 },
                 Some(admission),
@@ -1089,6 +1146,7 @@ mod tests {
                 role: None,
                 repository: Some("nowhere/never".into()),
                 revision: None,
+                remote_path: None,
             }],
             ..manifest()
         };
@@ -1131,6 +1189,21 @@ mod tests {
             err.contains("damaged") || err.contains("AVX2"),
             "expected local load error, got: {err}"
         );
+    }
+    #[test]
+    fn tinyasr_models_are_listed_and_pinned() {
+        let list = models();
+        let vi = list.iter().find(|m| m.id == "tinyasr-vi").expect("tinyasr-vi");
+        let en = list.iter().find(|m| m.id == "tinyasr-en").expect("tinyasr-en");
+        assert!(vi.is_tinyasr());
+        assert!(en.is_tinyasr());
+        assert!(vi.supports_cpu());
+        assert_eq!(vi.languages, ["vi"]);
+        assert_eq!(en.languages, ["en", "es", "it", "pt"]);
+        assert_eq!(vi.files[0].remote_path.as_deref(), Some("models/vi.tzf.gz"));
+        assert_eq!(en.files[0].remote_path.as_deref(), Some("models/en-es-it-pt.tzf.gz"));
+        assert!(vi.files.iter().any(|f| f.role.as_deref() == Some("vad")));
+        assert!(en.files.iter().any(|f| f.role.as_deref() == Some("vad")));
     }
 }
 

@@ -49,7 +49,13 @@ import sh.zeron.android.core.AppModel
 import sh.zeron.android.design.ThemeMode
 import sh.zeron.android.design.ZIcon
 import sh.zeron.android.design.ZIcons
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
 import uniffi.zeron_core.coreVersion
+import uniffi.zeron_core.tinyasrDownload
+import uniffi.zeron_core.tinyasrRemove
+import uniffi.zeron_core.tinyasrStatus
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -69,6 +75,12 @@ fun SettingsScreen(
     var askGeminiKey by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var geminiKeyDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     var geminiKeyHint by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(model.credentials.geminiKeyHint()) }
+    val settingsContext = LocalContext.current
+    val settingsScope = rememberCoroutineScope()
+    val tinyasrDir = androidx.compose.runtime.remember(settingsContext) { File(settingsContext.filesDir, "tinyasr").absolutePath }
+    var tinyasrInstalled by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(runCatching { tinyasrStatus(tinyasrDir).installed }.getOrDefault(false)) }
+    var tinyasrBusy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var tinyasrError by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val workspace by model.workspace.collectAsState()
     val devices = workspace?.devices.orEmpty()
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -258,7 +270,7 @@ fun SettingsScreen(
                         geminiKeyDraft = ""
                         askGeminiKey = true
                     },
-                    shapes = segmentedShapes(0, 1),
+                    shapes = segmentedShapes(0, 2),
                     colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                     leadingContent = { IconTile(ZIcons.Magic) },
                     supportingContent = {
@@ -266,6 +278,40 @@ fun SettingsScreen(
                     },
                     trailingContent = { ZIcon(ZIcons.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline) },
                 ) { Text("Gemini API key") }
+                SegmentedListItem(
+                    onClick = {
+                        if (tinyasrBusy) return@SegmentedListItem
+                        tinyasrBusy = true
+                        tinyasrError = null
+                        settingsScope.launch {
+                            try {
+                                if (tinyasrInstalled) {
+                                    tinyasrRemove(tinyasrDir)
+                                    tinyasrInstalled = false
+                                } else {
+                                    val st = tinyasrDownload(tinyasrDir)
+                                    tinyasrInstalled = st.installed
+                                }
+                            } catch (e: Exception) {
+                                tinyasrError = e.message ?: "TinyASR action failed"
+                            } finally {
+                                tinyasrBusy = false
+                            }
+                        }
+                    },
+                    shapes = segmentedShapes(1, 2),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Mic) },
+                    supportingContent = {
+                        val msg = tinyasrError ?: when {
+                            tinyasrBusy && tinyasrInstalled -> "Removing…"
+                            tinyasrBusy -> "Downloading (~39 MB)…"
+                            tinyasrInstalled -> "Installed · 39 MB · tap to remove"
+                            else -> "Not downloaded · 39 MB"
+                        }
+                        Text(msg)
+                    },
+                ) { Text("Offline voice (TinyASR VI)") }
             }
         }
         section("About")

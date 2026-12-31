@@ -87,6 +87,9 @@ fun ComposerSurface(
     alwaysCard: Boolean = false,
     attach: Boolean = true,
     normalizing: Boolean = false,
+    dictating: Boolean = false,
+    transcribing: Boolean = false,
+    onDictateToggle: (() -> Unit)? = null,
     onClean: (() -> Unit)? = null,
     onSharpen: (() -> Unit)? = null,
     focusRequester: FocusRequester = remember { FocusRequester() },
@@ -132,7 +135,7 @@ fun ComposerSurface(
                     )
                 }
                 if (!card) {
-                    NormalizeActions(model, normalizing, onClean, onSharpen)
+                    NormalizeActions(model, normalizing, dictating, transcribing, onDictateToggle, onClean, onSharpen)
                     Spacer(Modifier.width(2.dp))
                     ActionButton(action, model.hasContent, onAction)
                     Spacer(Modifier.width(8.dp))
@@ -164,7 +167,7 @@ fun ComposerSurface(
                         verticalAlignment = Alignment.CenterVertically,
                         content = chips,
                     )
-                    NormalizeActions(model, normalizing, onClean, onSharpen)
+                    NormalizeActions(model, normalizing, dictating, transcribing, onDictateToggle, onClean, onSharpen)
                     Spacer(Modifier.width(2.dp))
                     ActionButton(action, model.hasContent, onAction)
                 }
@@ -178,6 +181,9 @@ fun ComposerSurface(
 private fun NormalizeActions(
     model: ComposerModel,
     normalizing: Boolean,
+    dictating: Boolean,
+    transcribing: Boolean,
+    onDictateToggle: (() -> Unit)?,
     onClean: (() -> Unit)?,
     onSharpen: (() -> Unit)?,
 ) {
@@ -211,6 +217,25 @@ private fun NormalizeActions(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 ZIcon(ZIcons.Magic, "Clean prompt (long press: Sharpen)", Modifier.size(17.dp))
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+    }
+    if (onDictateToggle != null) {
+        Surface(
+            onClick = { if (!transcribing) onDictateToggle() },
+            enabled = !transcribing,
+            shape = CircleShape,
+            color = if (dictating) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = if (dictating) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                ZIcon(
+                    if (dictating) ZIcons.Stop else ZIcons.Mic,
+                    if (dictating) "Stop offline dictation" else "Offline dictation (TinyASR VI)",
+                    Modifier.size(17.dp),
+                )
             }
         }
         Spacer(Modifier.width(6.dp))

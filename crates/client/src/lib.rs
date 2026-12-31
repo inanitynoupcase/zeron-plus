@@ -20,6 +20,7 @@ pub mod runtime;
 pub mod session;
 pub mod subagents;
 pub mod terminal;
+pub mod tinyasr;
 pub mod workspace;
 
 pub use client::{Client, NewSession, PRELOAD_CAP, PushPrefs, SessionTarget, WARM_SESSION_CAP};

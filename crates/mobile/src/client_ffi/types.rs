@@ -135,6 +135,25 @@ impl From<PromptAssistContext> for zeron_proto::prompt_assist::PromptAssistConte
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TinyAsrStatus {
+    pub model_id: String,
+    pub name: String,
+    pub installed: bool,
+    pub size_bytes: u64,
+}
+
+impl From<zc::tinyasr::TinyAsrStatus> for TinyAsrStatus {
+    fn from(s: zc::tinyasr::TinyAsrStatus) -> Self {
+        Self {
+            model_id: s.model_id,
+            name: s.name,
+            installed: s.installed,
+            size_bytes: s.size_bytes,
+        }
+    }
+}
+
 impl From<zc::AuthTokens> for AuthTokens {
     fn from(t: zc::AuthTokens) -> Self {
         Self {

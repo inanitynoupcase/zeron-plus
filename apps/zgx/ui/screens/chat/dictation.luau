@@ -208,6 +208,15 @@ local function finish()
 		if tap and not M.state:peek().asking then toast.show { title = ui.t("chat.dictation.hold_hint"):get() } end
 	end
 end
+local function last_visited(): any
+	local composer: any = nil
+	for i = #bindings, 1, -1 do
+		local own = bindings[i]
+		if own.visited then return own end
+		if composer == nil and not own.field then composer = own end
+	end
+	return composer
+end
 local function start(combo: string?, target: string?)
 	if not prefs.dictation:peek() then route.settings("voice") return end
 	if starting or M.active:peek() then return end
@@ -216,8 +225,27 @@ local function start(combo: string?, target: string?)
 	from_shortcut:set(chord)
 	chord_key = if chord then string.lower(string.match(combo :: string, "([^+]+)$") or "") else nil
 	local device = prefs.dictation_input:peek()
+	local glossary: { string }? = nil
+	for _, own in bindings do
+		if target ~= nil and own.id == target and own.glossary_of then
+			local ok, list = pcall(own.glossary_of)
+			if ok and type(list) == "table" and #list > 0 then
+				glossary = list
+			end
+			break
+		end
+	end
+	if glossary == nil then
+		local own = last_visited()
+		if own and own.glossary_of then
+			local ok, list = pcall(own.glossary_of)
+			if ok and type(list) == "table" and #list > 0 then
+				glossary = list
+			end
+		end
+	end
 	local function ask(model: string, spare: boolean)
-		ui.call("dictation.call", { op = "start", device = if device == "system" then nil else device, model = model, hold = combo, target = target }):after(function(r: any)
+		ui.call("dictation.call", { op = "start", device = if device == "system" then nil else device, model = model, hold = combo, target = target, glossary = glossary }):after(function(r: any)
 			starting = false
 			M.begin(r.serial, target)
 			if not held then op(if ui.now() - since < TAP then "cancel" else "stop") end
@@ -286,19 +314,10 @@ local function Mic(target: string): Node
 	}
 end
 
-local function last_visited(): any
-	local composer: any = nil
-	for i = #bindings, 1, -1 do
-		local own = bindings[i]
-		if own.visited then return own end
-		if composer == nil and not own.field then composer = own end
-	end
-	return composer
-end
-
-function M.bind(value: any, key: () -> string, blocked: () -> boolean, id: string): any
+function M.bind(value: any, key: () -> string, blocked: () -> boolean, id: string, glossary_of: (() -> { string })?): any
 	local own: any = {
 		editor = ui.ref(), value = value, key = key, blocked = blocked, id = id,
+		glossary_of = glossary_of,
 		dictating = active_for(id),
 		mic = function(): Node return Mic(id) end,
 		press = press(id),

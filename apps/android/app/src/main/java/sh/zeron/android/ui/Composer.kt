@@ -1,7 +1,18 @@
 package sh.zeron.android.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import sh.zeron.android.voice.LocalDictationRecorder
+import uniffi.zeron_core.tinyasrStatus
+import uniffi.zeron_core.tinyasrTranscribePcm16
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -132,6 +143,67 @@ fun Composer(
     var normalizing by remember { mutableStateOf(false) }
     var normalizePreview by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingApply by remember { mutableStateOf<String?>(null) }
+    val composerContext = LocalContext.current
+    val recorder = remember { LocalDictationRecorder() }
+    var dictating by remember { mutableStateOf(false) }
+    var transcribing by remember { mutableStateOf(false) }
+    val tinyasrDir = remember(composerContext) { File(composerContext.filesDir, "tinyasr").absolutePath }
+
+    fun startDictation() {
+        val st = runCatching { tinyasrStatus(tinyasrDir) }.getOrNull()
+        if (st?.installed != true) {
+            error = "Download Offline voice (TinyASR VI) in Settings → Prompt & Voice first."
+            return
+        }
+        recorder.start().onSuccess {
+            dictating = true
+            error = null
+        }.onFailure { e ->
+            error = "Couldn't start microphone: ${e.message}"
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDictation() else error = "Microphone permission denied."
+    }
+
+    fun toggleDictation() {
+        if (transcribing) return
+        if (!dictating) {
+            val granted = ContextCompat.checkSelfPermission(
+                composerContext,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) startDictation() else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        dictating = false
+        transcribing = true
+        error = null
+        val capturedRev = draft.rev
+        val glossary = listOfNotNull(row?.project?.name, row?.branch).filter { it.isNotBlank() }
+        scope.launch {
+            try {
+                val pcm = withContext(Dispatchers.IO) { recorder.stop() }
+                if (pcm.size < 6400) {
+                    return@launch
+                }
+                val text = tinyasrTranscribePcm16(tinyasrDir, pcm, glossary).trim()
+                if (text.isEmpty()) return@launch
+                if (draft.rev == capturedRev) {
+                    val cur = draft.text
+                    val joined = if (cur.isBlank()) text else "${cur.trimEnd()} $text"
+                    draft.setText(joined)
+                } else {
+                    pendingApply = if (draft.text.isBlank()) text else "${draft.text.trimEnd()} $text"
+                }
+            } catch (e: Exception) {
+                error = "Offline transcription failed: ${e.message}"
+            } finally {
+                transcribing = false
+            }
+        }
+    }
 
     fun runNormalize(mode: PromptAssistMode) {
         if (normalizing) return
@@ -271,6 +343,8 @@ fun Composer(
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            recorder.cancel()
+            dictating = false
             saveDraft()
             if (editingId != null) {
                 finishEdit(null)
@@ -331,6 +405,9 @@ fun Composer(
             onAction = { if (editingId == null && running && !draft.hasContent) runCatching { handle.interrupt() } else send() },
             attach = editingId == null,
             normalizing = normalizing,
+            dictating = dictating,
+            transcribing = transcribing,
+            onDictateToggle = ::toggleDictation,
             onClean = { runNormalize(PromptAssistMode.CLEAN) },
             onSharpen = { runNormalize(PromptAssistMode.SHARPEN) },
             focusRequester = focus,

@@ -6202,6 +6202,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+
+[[package]]
 name = "tinystr"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8410,6 +8414,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "flate2",
  "futures",
  "loro",
  "reqwest",
@@ -8418,6 +8423,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.20",
+ "tinyasr",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
@@ -8878,6 +8884,7 @@ version = "0.3.39"
 dependencies = [
  "anyhow",
  "cpal 0.17.3",
+ "flate2",
  "hound",
  "reqwest",
  "rubato",
@@ -8886,6 +8893,7 @@ dependencies = [
  "sha2",
  "sys-locale",
  "tempfile",
+ "tinyasr",
  "tokio",
  "transcribe-cpp",
 ]

@@ -4964,6 +4964,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyasr"
+version = "0.1.0"
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6815,12 +6819,14 @@ version = "0.3.39"
 dependencies = [
  "anyhow",
  "cpal",
+ "flate2",
  "reqwest",
  "rubato",
  "serde",
  "serde_json",
  "sha2",
  "sys-locale",
+ "tinyasr",
  "tokio",
  "transcribe-cpp",
 ]

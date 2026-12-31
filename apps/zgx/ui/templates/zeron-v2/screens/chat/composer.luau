@@ -1095,7 +1095,23 @@ local function Composer(): Node
 		return `{session_id:get() or ""}|{if editing:get() then editing:get().item else ""}|{route.current:get().name}`
 	end, function(): boolean
 		return asks.question:get() ~= nil or asks.approval:get() ~= nil or route.current:get().name == "settings" or route.current:get().name == "plugin"
-	end, "main")
+	end, "main", function(): { string }
+		local words: { string } = {}
+		local p = project:peek()
+		if p and p ~= "" then
+			for _, item in where.projects:peek() or {} do
+				if item.value == p and type(item.label) == "string" and item.label ~= "" then
+					table.insert(words, item.label)
+					break
+				end
+			end
+		end
+		local b = branch:peek()
+		if type(b) == "string" and b ~= "" then
+			table.insert(words, b)
+		end
+		return words
+	end)
 
 	local normalize = Normalize.bind(shared.text, function(): string
 		return `{session_id:get() or ""}|{if editing:get() then editing:get().item else ""}|{route.current:get().name}`

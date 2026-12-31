@@ -88,13 +88,33 @@ impl Drop for DownloadJob {
     }
 }
 
+fn parse_glossary(value: &Json) -> Vec<String> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(s) = item.as_str() else { continue };
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && trimmed.chars().count() <= 80 {
+            out.push(trimmed.to_owned());
+            if out.len() >= 64 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 struct Service {
     models: Option<PathBuf>,
     session: Option<Box<dyn Recording>>,
-    open: Box<dyn Fn(PathBuf, Option<String>) -> Result<Box<dyn Recording>, Option<String>>>,
-    waiting: Option<(PathBuf, Option<String>, Instant)>,
+    open: Box<
+        dyn Fn(PathBuf, Option<String>, Vec<String>) -> Result<Box<dyn Recording>, Option<String>>,
+    >,
+    waiting: Option<(PathBuf, Option<String>, Vec<String>, Instant)>,
     access: Box<dyn Fn() -> Access>,
-    asking: Option<(mpsc::Receiver<bool>, PathBuf, Option<String>)>,
+    asking: Option<(mpsc::Receiver<bool>, PathBuf, Option<String>, Vec<String>)>,
     download: Option<DownloadJob>,
     deadline: Option<Instant>,
     listening: Option<Instant>,
@@ -110,13 +130,13 @@ impl Service {
         Self {
             models,
             session: None,
-            open: Box::new(
-                |dir, device| match zeron_voice::Session::start(dir, device) {
+            open: Box::new(|dir, device, glossary| {
+                match zeron_voice::Session::start_with_context(dir, device, glossary) {
                     Ok(session) => Ok(Box::new(session) as Box<dyn Recording>),
                     Err(_) if zeron_voice::busy() => Err(None),
                     Err(e) => Err(Some(e.to_string())),
-                },
-            ),
+                }
+            }),
             waiting: None,
             access: Box::new(access),
             asking: None,
@@ -261,7 +281,8 @@ impl Service {
     fn start(&mut self, args: &Json) -> Result<Json, String> {
         let dir = self.dir(args)?;
         let is_cloud = zeron_voice::cloud_model_for(&dir).is_some();
-        if !is_cloud && !zeron_voice::cpu_supported() {
+        let is_tinyasr = zeron_voice::model_for(&dir).is_some_and(|m| m.is_tinyasr());
+        if !is_cloud && !is_tinyasr && !zeron_voice::cpu_supported() {
             return Err(zeron_voice::CPU_UNSUPPORTED.into());
         }
         if self.dictating() {
@@ -278,11 +299,12 @@ impl Service {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let glossary = parse_glossary(&args["glossary"]);
         self.slow = zeron_voice::model_for(&dir).is_some_and(|m| m.cpu_slow)
             && cfg!(not(target_os = "macos"));
         match (self.access)() {
-            Access::Granted => self.open(dir, device)?,
-            Access::Asked(answer) => self.asking = Some((answer, dir, device)),
+            Access::Granted => self.open(dir, device, glossary)?,
+            Access::Asked(answer) => self.asking = Some((answer, dir, device, glossary)),
             Access::Refused(why) => return Err(why),
         }
         self.listening = None;
@@ -294,11 +316,16 @@ impl Service {
         }
         Ok(self.state.clone())
     }
-    fn open(&mut self, dir: PathBuf, device: Option<String>) -> Result<(), String> {
-        match (self.open)(dir.clone(), device.clone()) {
+    fn open(
+        &mut self,
+        dir: PathBuf,
+        device: Option<String>,
+        glossary: Vec<String>,
+    ) -> Result<(), String> {
+        match (self.open)(dir.clone(), device.clone(), glossary.clone()) {
             Ok(session) => self.session = Some(session),
             Err(None) => {
-                self.waiting = Some((dir, device, Instant::now() + Duration::from_secs(15)))
+                self.waiting = Some((dir, device, glossary, Instant::now() + Duration::from_secs(15)))
             }
             Err(Some(e)) => return Err(e),
         }
@@ -349,10 +376,10 @@ impl Service {
         Ok(())
     }
     fn poll(&mut self) {
-        if let Some((answer, dir, device)) = self.asking.take() {
+        if let Some((answer, dir, device, glossary)) = self.asking.take() {
             match answer.try_recv() {
                 Ok(true) => {
-                    if let Err(e) = self.open(dir, device) {
+                    if let Err(e) = self.open(dir, device, glossary) {
                         self.state["phase"] = json!("failed");
                         self.state["error"] = json!(e);
                     }
@@ -361,13 +388,15 @@ impl Service {
                     self.state["phase"] = json!("failed");
                     self.state["error"] = json!(REFUSED);
                 }
-                Err(mpsc::TryRecvError::Empty) => self.asking = Some((answer, dir, device)),
+                Err(mpsc::TryRecvError::Empty) => self.asking = Some((answer, dir, device, glossary)),
             }
         }
-        if let Some((dir, device, until)) = self.waiting.take() {
-            match (self.open)(dir.clone(), device.clone()) {
+        if let Some((dir, device, glossary, until)) = self.waiting.take() {
+            match (self.open)(dir.clone(), device.clone(), glossary.clone()) {
                 Ok(session) => self.session = Some(session),
-                Err(None) if Instant::now() < until => self.waiting = Some((dir, device, until)),
+                Err(None) if Instant::now() < until => {
+                    self.waiting = Some((dir, device, glossary, until))
+                }
                 Err(e) => {
                     self.state["phase"] = json!("failed");
                     self.state["error"] = json!(e.unwrap_or_else(|| {
@@ -910,7 +939,7 @@ mod tests {
         let events = Rc::new(RefCell::new(VecDeque::new()));
         let mut s = Service::new(Some(root.path().to_owned()));
         let (counted, queued) = (opened.clone(), events.clone());
-        s.open = Box::new(move |_, _| {
+        s.open = Box::new(move |_, _, _| {
             counted.set(counted.get() + 1);
             Ok(Box::new(Fake {
                 events: queued.clone(),
@@ -978,7 +1007,7 @@ mod tests {
         let mut s = Service::new(Some(root.path().to_owned()));
         s.access = Box::new(|| Access::Granted);
         let (counted, queued) = (tries.clone(), events.clone());
-        s.open = Box::new(move |_, _| {
+        s.open = Box::new(move |_, _, _| {
             counted.set(counted.get() + 1);
             if counted.get() <= 3 {
                 return Err(None);
@@ -1002,7 +1031,7 @@ mod tests {
         assert_eq!(s.state["phase"], "listening");
         let mut s = Service::new(Some(root.path().to_owned()));
         s.access = Box::new(|| Access::Granted);
-        s.open = Box::new(|_, _| Err(None));
+        s.open = Box::new(|_, _, _| Err(None));
         s.start(&json!({})).unwrap();
         s.stop();
         assert_eq!(s.state["phase"], "cancelled");
@@ -1047,6 +1076,13 @@ mod tests {
         assert!(s.dir(&json!({"model": "gemini-3.5-flash-lite"})).is_ok());
         assert!(s.download(&json!({"model": "gemini-3.1-flash-lite"})).is_err());
         assert!(s.remove(&json!({"model": "gemini-3.1-flash-lite"})).is_err());
+        let vi = list.iter().find(|m| m["id"] == "tinyasr-vi").expect("tinyasr-vi in status");
+        assert_eq!(vi["name"], "TinyASR Vietnamese");
+        assert_eq!(vi["languages"], json!(["vi"]));
+        assert_eq!(vi["marks"], json!(["microphone"]));
+        assert_eq!(vi["slow"], false);
+        assert!(s.dir(&json!({"model": "tinyasr-vi"})).is_ok());
+        assert!(s.dir(&json!({"model": "tinyasr-en"})).is_ok());
     }
     fn fixture() -> (zgx_script::testing::TestApp, Rc<RefCell<Vec<String>>>) {
         let ops = Rc::new(RefCell::new(Vec::<String>::new()));

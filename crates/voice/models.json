@@ -71,5 +71,59 @@
     "clean": true,
     "memory": 2200000000,
     "marks": ["cohere"]
+  },
+  {
+    "id": "tinyasr-vi",
+    "name": "TinyASR Vietnamese",
+    "backend": "tinyasr",
+    "repository": "TelegramMessenger/TinyASR",
+    "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "source": "dkaraush/tinyasr",
+    "license": "Apache-2.0",
+    "languages": ["vi"],
+    "files": [
+      {
+        "name": "vi.tzf.gz",
+        "remote_path": "models/vi.tzf.gz",
+        "size": 36794068,
+        "sha256": "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe"
+      },
+      {
+        "name": "silero_vad.onnx.gz",
+        "remote_path": "models/silero_vad.onnx.gz",
+        "role": "vad",
+        "size": 1936861,
+        "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+      }
+    ],
+    "memory": 150000000,
+    "marks": ["microphone"]
+  },
+  {
+    "id": "tinyasr-en",
+    "name": "TinyASR English & EU",
+    "backend": "tinyasr",
+    "repository": "TelegramMessenger/TinyASR",
+    "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "source": "dkaraush/tinyasr",
+    "license": "Apache-2.0",
+    "languages": ["en", "es", "it", "pt"],
+    "files": [
+      {
+        "name": "en-es-it-pt.tzf.gz",
+        "remote_path": "models/en-es-it-pt.tzf.gz",
+        "size": 32201841,
+        "sha256": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+      },
+      {
+        "name": "silero_vad.onnx.gz",
+        "remote_path": "models/silero_vad.onnx.gz",
+        "role": "vad",
+        "size": 1936861,
+        "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+      }
+    ],
+    "memory": 150000000,
+    "marks": ["microphone"]
   }
 ]
