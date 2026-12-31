@@ -172,8 +172,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "scp routes/release-info failed" }
 
     $winFiles = @(Get-ChildItem -File -LiteralPath $winDir | ForEach-Object { $_.FullName })
-    & scp -o BatchMode=yes @winFiles "${VpsHost}:C:/zeron-releases/data/win/"
-    if ($LASTEXITCODE -ne 0) { throw "scp win manifests failed" }
+    if ($winFiles.Count -gt 0) {
+        & scp -o BatchMode=yes @winFiles "${VpsHost}:C:/zeron-releases/data/win/"
+        if ($LASTEXITCODE -ne 0) { throw "scp win manifests failed" }
+    }
 
     if ($hasMac) {
         $macFiles = @(Get-ChildItem -File -LiteralPath $macDir | ForEach-Object { $_.FullName })

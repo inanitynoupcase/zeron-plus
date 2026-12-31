@@ -36,6 +36,7 @@ describe("urls and assets", () => {
     expect(matchAssetId("zeron-0.3.39.3-windows-x86_64.zip")).toBe("windows-portable");
     expect(matchAssetId("zeron-0.3.39.3-macos-arm64.dmg")).toBe("macos");
     expect(matchAssetId("zeron-0.3.39.3-macos-arm64-app.tar.gz")).toBe("macos-tar");
+    expect(matchAssetId("zeron-0.3.39.4-android-arm64.apk")).toBe("android");
     expect(matchAssetId("SHA256SUMS.txt")).toBeNull();
   });
 });

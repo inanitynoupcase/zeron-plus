@@ -49,6 +49,14 @@ export const DESKTOP_BUILDS = {
     label: "Download for Windows",
     hint: "Windows x64 · Portable ZIP",
   },
+  android: {
+    platform: "android",
+    name: "Android",
+    detail: "arm64 · APK (side-by-side)",
+    match: "-android-arm64.apk",
+    label: "Download for Android",
+    hint: "Android arm64 · Signed APK",
+  },
 } as const satisfies Record<string, DesktopBuild>;
 
 export type BuildId = keyof typeof DESKTOP_BUILDS;

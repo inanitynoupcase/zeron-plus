@@ -153,6 +153,7 @@ export interface Messages {
       "macos-tar": BuildCopy;
       windows: BuildCopy;
       "windows-portable": BuildCopy;
+      android: BuildCopy;
     };
     scenarios: string;
     freshTitle: string;
@@ -356,6 +357,11 @@ export const MESSAGES: Record<Locale, Messages> = {
           detail: "x64 · portable zip",
           label: "Download for Windows",
           hint: "Windows x64 · Portable ZIP",
+        },
+        android: {
+          detail: "arm64 · APK (side-by-side)",
+          label: "Download for Android",
+          hint: "Android arm64 · Signed APK",
         },
       },
       scenarios: "Scenarios",
@@ -567,6 +573,11 @@ export const MESSAGES: Record<Locale, Messages> = {
           label: "Tải cho Windows",
           hint: "Windows x64 · ZIP portable",
         },
+        android: {
+          detail: "arm64 · APK cài song song",
+          label: "Tải cho Android",
+          hint: "Android arm64 · APK đã ký",
+        },
       },
       scenarios: "Trường hợp sử dụng",
       freshTitle: "Cài mới.",
@@ -760,6 +771,11 @@ export const MESSAGES: Record<Locale, Messages> = {
           detail: "x64 · 便携压缩包",
           label: "下载 Windows 版",
           hint: "Windows x64 · 便携 ZIP",
+        },
+        android: {
+          detail: "arm64 · APK（可共存安装）",
+          label: "下载 Android 版",
+          hint: "Android arm64 · 已签名 APK",
         },
       },
       scenarios: "安装场景",
