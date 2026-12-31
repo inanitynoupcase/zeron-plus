@@ -15,8 +15,9 @@ mod cloud;
 mod resample;
 
 pub use cloud::{
-    CloudKeyStatus, CloudModel, clear_api_key as clear_cloud_api_key, cloud_key_status,
-    cloud_models, is_configured as cloud_configured, save_api_key as save_cloud_api_key,
+    CloudKeyStatus, CloudModel, call_gemini_json, clear_api_key as clear_cloud_api_key,
+    cloud_key_status, cloud_models, is_configured as cloud_configured,
+    save_api_key as save_cloud_api_key,
 };
 
 pub const MAX_SECONDS: usize = 60;
@@ -842,11 +843,11 @@ fn serve<C: Recording, M: Model>(
         }
         match result {
             Ok(Some(text)) => {
-                let _ = job.events.try_send(Event::Final(text));
+                let _ = job.events.send(Event::Final(text));
             }
             Ok(None) => {}
             Err(e) => {
-                let _ = job.events.try_send(Event::Failed(e.to_string()));
+                let _ = job.events.send(Event::Failed(e.to_string()));
             }
         }
     }
@@ -876,7 +877,7 @@ impl Session {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = Cancel::new();
         let level = Arc::new(AtomicU32::new(0));
-        let (tx, events) = std::sync::mpsc::sync_channel(4);
+        let (tx, events) = std::sync::mpsc::sync_channel(32);
         if sender
             .try_send(Command::Transcribe(
                 Job {

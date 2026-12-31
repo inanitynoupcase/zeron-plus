@@ -649,6 +649,9 @@
       "attach": "Attach",
       "stop_dictating": "Stop dictating",
       "dictate": "Dictate",
+      "clean_prompt": "Clean prompt",
+      "sharpen_prompt": "Sharpen prompt (Goal / Constraints / Done check / Proof)",
+      "undo_normalize": "Undo prompt cleanup",
       "queue_message": "Queue message",
       "send_message": "Send message",
       "send_auto_unavailable": "Auto isn't available for this agent. Choose another access mode to send.",
@@ -3383,6 +3386,16 @@
         "failed": "Couldn't download the new Cohere model",
         "retry": "Try again"
       }
+    },
+    "normalize": {
+      "failed": "Couldn't clean prompt",
+      "cleaned_title": "Prompt cleaned",
+      "cleaned_body": "Protected code, paths, numbers, and negations kept intact.",
+      "ready_title": "Cleaned prompt ready",
+      "ready_body": "Your draft changed while cleaning. Click Apply to replace it.",
+      "sharpen_title": "Sharpened prompt ready",
+      "apply": "Apply",
+      "undo": "Undo"
     },
     "cloud_machine": {
       "specs": "{vcpu} vCPU · {memory} GB memory · {disk} GB disk",

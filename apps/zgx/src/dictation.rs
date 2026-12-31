@@ -501,6 +501,44 @@ fn levels_value(levels: &[f32]) -> Value {
     json_value(&json!(rounded))
 }
 
+fn normalize_prompt_sync(
+    raw: &str,
+    mode: zeron_proto::prompt_assist::PromptAssistMode,
+    ctx: &zeron_proto::prompt_assist::PromptAssistContext,
+) -> Result<String, String> {
+    let segmented = zeron_proto::prompt_assist::segment_prompt(raw);
+    if segmented.has_unsegmentable_secret {
+        return Err(zeron_proto::prompt_assist::VerifyError::SecretBlocked.to_string());
+    }
+    if !segmented.has_editable_content() {
+        return Ok(raw.to_owned());
+    }
+    let mut prepared: Option<zeron_proto::prompt_assist::PreparedRequest> = None;
+    let mut prep_err: Option<String> = None;
+    let response = zeron_voice::call_gemini_json(|model| {
+        match zeron_proto::prompt_assist::prepare_gemini_request(model, mode, raw, ctx) {
+            Ok(p) => {
+                let body = p.body.clone();
+                prepared = Some(p);
+                body
+            }
+            Err(e) => {
+                prep_err = Some(e.to_string());
+                Json::Null
+            }
+        }
+    });
+    if let Some(err) = prep_err {
+        return Err(err);
+    }
+    let response = response.map_err(|e| e.to_string())?;
+    let Some(prepared) = prepared else {
+        return Err("Prompt normalize request was not prepared".into());
+    };
+    zeron_proto::prompt_assist::parse_and_verify_gemini_response(&prepared, &response)
+        .map_err(|e| e.to_string())
+}
+
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     let (wake, mut work) = zgx::task::latest::<()>();
     let models = crate::engine::data_dir().map(|d| d.join("models"));
@@ -578,6 +616,35 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
                 Some("cancel_download") => {
                     me.service.borrow().cancel_download();
                     Json::Null
+                }
+                Some("normalize") => {
+                    let raw = args["text"].as_str().unwrap_or("").to_owned();
+                    let mode = match args["mode"].as_str() {
+                        Some("sharpen") => zeron_proto::prompt_assist::PromptAssistMode::Sharpen,
+                        _ => zeron_proto::prompt_assist::PromptAssistMode::Clean,
+                    };
+                    let str_list = |key: &str| -> Vec<String> {
+                        args[key]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Json::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    };
+                    let ctx = zeron_proto::prompt_assist::PromptAssistContext {
+                        project_name: args["project"].as_str().map(str::to_owned),
+                        branch: args["branch"].as_str().map(str::to_owned),
+                        glossary: str_list("glossary"),
+                        recent_user_messages: str_list("recent_user_messages"),
+                        last_assistant_snippet: args["last_assistant_snippet"]
+                            .as_str()
+                            .map(str::to_owned),
+                    };
+                    let normalized = off_thread(move || normalize_prompt_sync(&raw, mode, &ctx))
+                        .await
+                        .ok_or("Prompt normalize worker failed")??;
+                    return Ok(json_value(&json!({ "text": normalized })));
                 }
                 _ => return Err("Unknown dictation operation".to_string()),
             };

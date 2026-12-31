@@ -2,6 +2,58 @@ pub fn redact_output(text: &str) -> String {
     redact_with(&strip_ansi(text), Redactor::default())
 }
 
+pub fn contains_pem_private_key(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.contains("-----BEGIN") && line.contains("PRIVATE KEY"))
+}
+
+pub fn contains_prose_secret(text: &str) -> bool {
+    const STOPWORDS: &[&str] = &[
+        "empty", "blank", "null", "none", "missing", "wrong", "invalid", "expired",
+        "required", "optional", "hidden", "masked", "redacted", "unset", "unknown",
+        "changed", "rotated", "saved", "stored", "local", "public", "private", "true",
+        "false", "here", "there", "this", "that", "rỗng", "rong", "trống", "trong",
+        "sai", "thiếu", "thieu", "không", "khong", "chưa", "chua", "hết", "đã", "bị",
+        "ẩn", "lỗi", "loi", "mới", "moi", "cũ", "cu",
+    ];
+    let lower = text.to_ascii_lowercase();
+    let lower_uni = text.to_lowercase();
+    let patterns: &[(&str, bool)] = &[
+        ("password is ", false),
+        ("passwd is ", false),
+        ("api key is ", false),
+        ("apikey is ", false),
+        ("access token is ", false),
+        ("refresh token is ", false),
+        ("token is ", false),
+        ("secret is ", false),
+        ("mật khẩu là ", true),
+        ("mat khau la ", false),
+        ("khóa api là ", true),
+        ("mã bí mật là ", true),
+    ];
+    for &(pat, unicode) in patterns {
+        let hay = if unicode { &lower_uni } else { &lower };
+        let mut from = 0;
+        while let Some(rel) = hay[from..].find(pat) {
+            let start = from + rel + pat.len();
+            let rest = &hay[start..];
+            let token: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | ')' | ']' | '}'))
+                .collect();
+            let trimmed = token.trim_matches(|c| matches!(c, '\'' | '"' | '`' | '.' | ':' | '!'));
+            let char_len = trimmed.chars().count();
+            if char_len >= 4 && !STOPWORDS.contains(&trimmed) {
+                return true;
+            }
+            from = start;
+        }
+    }
+    false
+}
+
 pub fn redact_command_output(text: &str) -> String {
     let text = drop_private_keys(&strip_ansi(text));
     redact_with(
@@ -1080,5 +1132,22 @@ mod tests {
             strip_ansi("\u{1b}]8;;https://a\u{7}link\u{1b}]8;;\u{7} \u{1b}[1mbold\u{1b}[0m"),
             "link bold"
         );
+    }
+
+    #[test]
+    fn detects_pem_and_prose_secrets() {
+        let begin = ["-----", "BEGIN OPENSSH ", "PRIVATE KEY", "-----"].concat();
+        let end = ["-----", "END OPENSSH ", "PRIVATE KEY", "-----"].concat();
+        assert!(contains_pem_private_key(&format!("foo\n{begin}\nabc\n{end}")));
+        assert!(!contains_pem_private_key("just talking about private keys"));
+        assert!(contains_prose_secret("my password is hunter2"));
+        assert!(contains_prose_secret("mật khẩu là hunter2"));
+        assert!(contains_prose_secret("mat khau la abcdef"));
+        assert!(contains_prose_secret("API key is demo_placeholder_1234"));
+        assert!(contains_prose_secret("token is demo_tok_abcdef1234"));
+        assert!(contains_prose_secret("secret is topsecret99"));
+        assert!(!contains_prose_secret("password is empty"));
+        assert!(!contains_prose_secret("mật khẩu là sai"));
+        assert!(!contains_prose_secret("token is null"));
     }
 }

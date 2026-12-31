@@ -180,6 +180,7 @@ pub fn clear_api_key() -> Result<CloudKeyStatus> {
     Ok(cloud_key_status())
 }
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+const JSON_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_OUTPUT_TOKENS: u32 = 1024;
@@ -192,6 +193,54 @@ API, MCP, VPS, SQLite, PostgreSQL, Rust, Python, TypeScript, sync, session, depl
 proxy, token, model, prompt). \
 Naturally remove minor stutters and filler sounds without translating, summarizing, or adding commentary. \
 Output ONLY the transcribed text. If there is no human speech, output an empty string.";
+
+pub fn call_gemini_json<F>(mut build_body: F) -> Result<Value>
+where
+    F: FnMut(&str) -> Value,
+{
+    if is_disabled_by_env() {
+        anyhow::bail!("Cloud speech/prompt assist is disabled (ZERON_VOICE_CLOUD=0)");
+    }
+    let api_key = resolve_api_key().context(
+        "Gemini API key not configured (set GEMINI_API_KEY or %LOCALAPPDATA%\\Zeron\\voice-gemini-key)",
+    )?;
+    let base_url = non_empty_env("ZERON_VOICE_GEMINI_BASE_URL")
+        .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
+    let primary = CLOUD_MODELS[0].id;
+    let fallback = CLOUD_MODELS[0].fallback_id;
+    let client = GeminiClient::new(
+        api_key,
+        primary.to_owned(),
+        (fallback != primary).then(|| fallback.to_owned()),
+        base_url,
+    );
+    let runtime = shared_runtime()?;
+    let http = shared_http_client()?;
+    runtime.block_on(async {
+        let first_body = build_body(&client.primary_model);
+        match client
+            .call_json_model(http, &client.primary_model, &first_body)
+            .await
+        {
+            Ok(v) => Ok(v),
+            Err(CallError::Retryable(err)) => {
+                let Some(fb) = client.fallback_model.as_deref() else {
+                    return Err(client.redact_error(err));
+                };
+                let fb_body = build_body(fb);
+                match client.call_json_model(http, fb, &fb_body).await {
+                    Ok(v) => Ok(v),
+                    Err(CallError::Retryable(fb_err) | CallError::Fatal(fb_err)) => {
+                        Err(client.redact_error(fb_err))
+                    }
+                    Err(CallError::Cancelled) => anyhow::bail!("Request cancelled"),
+                }
+            }
+            Err(CallError::Fatal(err)) => Err(client.redact_error(err)),
+            Err(CallError::Cancelled) => anyhow::bail!("Request cancelled"),
+        }
+    })
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct GeminiClient {
@@ -271,6 +320,69 @@ impl GeminiClient {
                 Err(CallError::Fatal(err)) => Err(self.redact_error(err)),
             }
         })
+    }
+
+    async fn call_json_model(
+        &self,
+        client: &reqwest::Client,
+        model: &str,
+        body: &Value,
+    ) -> std::result::Result<Value, CallError> {
+        let url = format!("{}/models/{model}:generateContent", self.base_url);
+        let resp = match tokio::time::timeout(
+            JSON_REQUEST_TIMEOUT,
+            client
+                .post(&url)
+                .header("x-goog-api-key", &self.api_key)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .json(body)
+                .send(),
+        )
+        .await
+        {
+            Ok(Ok(r)) => r,
+            Ok(Err(err)) => {
+                return Err(CallError::Retryable(anyhow::anyhow!(
+                    "Gemini request failed for {model}: {err}"
+                )));
+            }
+            Err(_) => {
+                return Err(CallError::Retryable(anyhow::anyhow!(
+                    "Gemini request timed out for {model}"
+                )));
+            }
+        };
+
+        let status = resp.status();
+        if !status.is_success() {
+            let err_text = tokio::time::timeout(JSON_REQUEST_TIMEOUT, resp.text())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            let detail = err_text.trim();
+            let msg = if detail.is_empty() {
+                format!("Gemini HTTP {} for {model}", status.as_u16())
+            } else {
+                let snippet: String = detail.chars().take(240).collect();
+                format!("Gemini HTTP {} for {model}: {snippet}", status.as_u16())
+            };
+            return if is_retryable_status(status) {
+                Err(CallError::Retryable(anyhow::anyhow!(msg)))
+            } else {
+                Err(CallError::Fatal(anyhow::anyhow!(msg)))
+            };
+        }
+
+        match tokio::time::timeout(JSON_REQUEST_TIMEOUT, resp.json::<Value>()).await {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(err)) => Err(CallError::Retryable(anyhow::anyhow!(
+                "Gemini returned invalid JSON for {model}: {err}"
+            ))),
+            Err(_) => Err(CallError::Retryable(anyhow::anyhow!(
+                "Gemini response timed out for {model}"
+            ))),
+        }
     }
 
     async fn call_model(

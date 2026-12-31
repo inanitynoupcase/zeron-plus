@@ -132,6 +132,7 @@ local answers: { [string]: (arg: any) -> any } = {
 				},
 			}
 			elseif arg.op == "inputs" then {}
+			elseif arg.op == "normalize" then { text = arg.text or "" }
 			else nil)
 	end,
 	["account.rename"] = function(name: string)

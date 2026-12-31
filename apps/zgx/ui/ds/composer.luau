@@ -165,6 +165,11 @@ export type Props = {
 	on_dictate: (() -> ())?,
 	on_cancel_dictation: (() -> ())?,
 	dictation: any?,
+	on_clean: (() -> ())?,
+	on_sharpen: (() -> ())?,
+	normalizing: (State<boolean> | () -> boolean)?,
+	can_undo_normalize: (State<boolean> | () -> boolean)?,
+	on_undo_normalize: (() -> ())?,
 	disabled: (boolean | () -> boolean)?,
 	mentions: any?,
 	narrow: (() -> boolean)?,
@@ -2008,6 +2013,53 @@ return ui.component(function(props: Props): Node
 			end, ui.row {
 				items = "center",
 				gap = "$space.2",
+				if props.can_undo_normalize and props.on_undo_normalize
+					then ui.show(function(): boolean
+						local v = props.can_undo_normalize
+						return not dictating() and (if type(v) == "function" then v() else (v :: any):get() == true)
+					end, Button {
+						tone = "ghost",
+						shape = "pill",
+						size = "sm",
+						icon = true,
+						label = locale.t("ds.composer.undo_normalize"),
+						tooltip = Tooltip { locale.t("ds.composer.undo_normalize") },
+						on_click = props.on_undo_normalize,
+						Icon { name = "refresh", size = 15 },
+					})
+					else nil,
+				if props.on_clean
+					then ui.show(function(): boolean
+						return not dictating() and has_text()
+					end, Button {
+						tone = "ghost",
+						shape = "pill",
+						size = "sm",
+						icon = true,
+						busy = props.normalizing,
+						label = locale.t("ds.composer.clean_prompt"),
+						tooltip = Tooltip { locale.t("ds.composer.clean_prompt") },
+						disabled = disabled,
+						on_click = props.on_clean,
+						Icon { name = "magic-stick", size = 16 },
+					})
+					else nil,
+				if props.on_sharpen
+					then ui.show(function(): boolean
+						return not dictating() and has_text()
+					end, Button {
+						tone = "ghost",
+						shape = "pill",
+						size = "sm",
+						icon = true,
+						busy = props.normalizing,
+						label = locale.t("ds.composer.sharpen_prompt"),
+						tooltip = Tooltip { locale.t("ds.composer.sharpen_prompt") },
+						disabled = disabled,
+						on_click = props.on_sharpen,
+						Icon { name = "checklist", size = 15 },
+					})
+					else nil,
 				if spoken then spoken.mic() else mic,
 				ui.show(stopping, stop_button),
 				ui.show(function()

@@ -649,6 +649,9 @@
       "attach": "附加",
       "stop_dictating": "停止听写",
       "dictate": "听写",
+      "clean_prompt": "整理提示词",
+      "sharpen_prompt": "结构化提示词（目标 / 约束 / 完成标准 / 证明）",
+      "undo_normalize": "撤销整理",
       "queue_message": "将消息加入队列",
       "send_message": "发送消息",
       "send_auto_unavailable": "此智能体不支持自动模式。请选择其他访问模式后再发送。",
@@ -3383,6 +3386,16 @@
         "failed": "无法下载新的 Cohere 模型",
         "retry": "重试"
       }
+    },
+    "normalize": {
+      "failed": "无法整理提示词",
+      "cleaned_title": "提示词已整理",
+      "cleaned_body": "代码、路径、数字和否定词已原样保留。",
+      "ready_title": "整理结果已就绪",
+      "ready_body": "草稿在整理期间发生了变化。点击应用以替换。",
+      "sharpen_title": "结构化提示词已就绪",
+      "apply": "应用",
+      "undo": "撤销"
     },
     "cloud_machine": {
       "specs": "{vcpu} vCPU · {memory} GB 内存 · {disk} GB 磁盘",

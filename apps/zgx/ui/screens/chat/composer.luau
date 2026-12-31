@@ -3,6 +3,7 @@
 local ds = require("@ds")
 local Draft = require("@ds/draft_text")
 local Dictation = require("@app/screens/chat/dictation")
+local Normalize = require("@app/screens/chat/normalize")
 local motion = require("@ds/motion")
 local Placement = require("@app/screens/chat/composer_place")
 local T = require("@ds/transcript")
@@ -1114,10 +1115,36 @@ local function Composer(): Node
 		return asks.question:get() ~= nil or asks.approval:get() ~= nil or route.current:get().name == "settings" or route.current:get().name == "plugin"
 	end, "main")
 
+	local normalize = Normalize.bind(shared.text, function(): string
+		return `{session_id:get() or ""}|{if editing:get() then editing:get().item else ""}|{route.current:get().name}`
+	end, function()
+		local p = project:peek()
+		local pname: string? = nil
+		if p and p ~= "" then
+			for _, item in where.projects:peek() or {} do
+				if item.value == p then
+					pname = item.label
+					break
+				end
+			end
+		end
+		local b = branch:peek()
+		return {
+			project = pname,
+			branch = if type(b) == "string" and b ~= "" then b else nil,
+			glossary = {},
+		}
+	end)
+
 	local composer_sizes = ui.state("chat_composer_sizes", nil :: ds.ComposerSizes?)
 	local function composer(): Node
 		return ds.Composer {
 			dictation = dictation,
+			on_clean = normalize.clean,
+			on_sharpen = normalize.sharpen,
+			normalizing = normalize.busy,
+			can_undo_normalize = normalize.can_undo,
+			on_undo_normalize = normalize.undo,
 			on_sizes = function(sizes: ds.ComposerSizes)
 				composer_sizes:set(sizes)
 				if sizes.context == snap:peek() and sizes.ready and not sizes.settling then
