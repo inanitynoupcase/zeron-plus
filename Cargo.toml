@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/voice",
+    "crates/tinyasr",
     "crates/voice-media",
     "crates/voice-session",
     "crates/orb",
@@ -43,6 +44,8 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+tinyasr = { path = "crates/tinyasr" }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zeron-voice-session = { path = "crates/voice-session" }
 zeron-orb = { path = "crates/orb" }
 zeron-veil = { path = "crates/veil" }
