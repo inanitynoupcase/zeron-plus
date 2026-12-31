@@ -66,6 +66,9 @@ fun SettingsScreen(
     val appearance by model.appearance.collectAsState()
     val groupByProject by model.groupByProject.collectAsState()
     var confirmSignOut by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var askGeminiKey by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var geminiKeyDraft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var geminiKeyHint by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(model.credentials.geminiKeyHint()) }
     val workspace by model.workspace.collectAsState()
     val devices = workspace?.devices.orEmpty()
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -247,6 +250,24 @@ fun SettingsScreen(
                 }
             }
         }
+        section("Prompt & Voice")
+        item {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                SegmentedListItem(
+                    onClick = {
+                        geminiKeyDraft = ""
+                        askGeminiKey = true
+                    },
+                    shapes = segmentedShapes(0, 1),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Magic) },
+                    supportingContent = {
+                        Text(geminiKeyHint?.let { "Gemini API key saved ($it)" } ?: "Add a Gemini API key for 1-click Clean & Sharpen")
+                    },
+                    trailingContent = { ZIcon(ZIcons.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline) },
+                ) { Text("Gemini API key") }
+            }
+        }
         section("About")
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -255,7 +276,7 @@ fun SettingsScreen(
                     shapes = segmentedShapes(0, 2),
                     colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                     leadingContent = { IconTile(ZIcons.Info) },
-                    supportingContent = { Text("Zeron for Android · core ${coreVersion()}") },
+                    supportingContent = { Text("Zeron+ for Android · core ${coreVersion()}") },
                 ) { Text("Version") }
                 SegmentedListItem(
                     onClick = { if (model.isDemo) model.signOut() else confirmSignOut = true },
@@ -267,6 +288,57 @@ fun SettingsScreen(
         }
     }
     StatusBarScrim(list)
+    }
+    if (askGeminiKey) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askGeminiKey = false },
+            icon = { ZIcon(ZIcons.Magic, null) },
+            title = { Text("Gemini API key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Stored encrypted with Android Keystore on this device only (backup disabled). Used for 1-click prompt Clean & Sharpen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = geminiKeyDraft,
+                        onValueChange = { geminiKeyDraft = it },
+                        singleLine = true,
+                        label = { Text(if (geminiKeyHint != null) "Replace key" else "API key") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val trimmed = geminiKeyDraft.trim()
+                    if (trimmed.isNotEmpty()) {
+                        model.credentials.geminiApiKey = trimmed
+                        geminiKeyHint = model.credentials.geminiKeyHint()
+                    }
+                    geminiKeyDraft = ""
+                    askGeminiKey = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    if (geminiKeyHint != null) {
+                        androidx.compose.material3.TextButton(onClick = {
+                            model.credentials.geminiApiKey = null
+                            geminiKeyHint = null
+                            geminiKeyDraft = ""
+                            askGeminiKey = false
+                        }) { Text("Clear", color = MaterialTheme.colorScheme.error) }
+                    }
+                    androidx.compose.material3.TextButton(onClick = {
+                        geminiKeyDraft = ""
+                        askGeminiKey = false
+                    }) { Text("Cancel") }
+                }
+            },
+        )
     }
     if (confirmSignOut) {
         androidx.compose.material3.AlertDialog(

@@ -111,7 +111,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $winDir 'manifest.json') -Destination (Join-Path $winDir "manifest-$version.json") -Force
         Copy-Item -LiteralPath (Join-Path $winDir 'manifest.json.sig') -Destination (Join-Path $winDir "manifest-$version.json.sig") -Force
     } else {
-        throw "Release $relTag is missing win-manifest.json or win-manifest.json.sig"
+        Write-Host "Note: release $relTag has no win-manifest.json (skipping /win sync)." -ForegroundColor Yellow
     }
 
     $hasMac = (Download-AssetByName 'mac-manifest.json' (Join-Path $macDir 'manifest.json')) -and
@@ -126,10 +126,10 @@ try {
 
     foreach ($asset in ($release.assets | Sort-Object name)) {
         $name = [string]$asset.name
-        if ($name -match '^zeron-.*\.(zip|exe|dmg|tar\.gz)$') {
+        if ($name -match '^zeron-.*\.(zip|exe|dmg|tar\.gz|apk)$') {
             $url = [string]$asset.browser_download_url
             $routes[$name] = $url
-            $plat = if ($name -like '*windows*') { 'Windows x64' } elseif ($name -like '*macos*') { 'macOS arm64' } else { 'Other' }
+            $plat = if ($name -like '*windows*') { 'Windows x64' } elseif ($name -like '*macos*') { 'macOS arm64' } elseif ($name -like '*android*') { 'Android arm64' } else { 'Other' }
             $artifacts += [ordered]@{
                 name     = $name
                 platform = $plat

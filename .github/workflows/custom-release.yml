@@ -8,9 +8,9 @@ on:
         type: string
         required: true
       platforms:
-        description: Platforms to build (space-separated subset of 'windows macos')
+        description: Platforms to build (space-separated subset of 'windows macos android')
         type: string
-        default: windows macos
+        default: windows macos android
       publish_release:
         description: Publish GitHub Release and signed manifests
         type: boolean
@@ -181,15 +181,106 @@ jobs:
             target/package-zgx/*.tar.gz
           if-no-files-found: error
 
+  android:
+    needs: validate
+    if: contains(inputs.platforms, 'android')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: 29.0.14206865
+      ZERON_ANDROID_ABIS: arm64-v8a
+      ZERON_ANDROID_PROFILE: mobile-dist
+      ZERON_ANDROID_REQUIRE_SIGNING: "1"
+      ZERON_CUSTOM_VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: configure release keystore (fail-closed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 / PASSWORD / ALIAS / KEY_PASSWORD secrets" >&2
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/zeronplus-release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          chmod 600 "$keystore"
+          keytool -list -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          {
+            echo "ZERON_ANDROID_KEYSTORE=$keystore"
+            echo "ZERON_ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "ZERON_ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            echo "ZERON_ANDROID_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Android SDK packages
+        run: sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;$NDK_VERSION"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: custom-android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: build tools (cargo-ndk 4.1.2, rsvg-convert)
+        run: |
+          cargo install cargo-ndk --version 4.1.2 --locked
+          sudo apt-get update -q && sudo apt-get install -y -q librsvg2-bin
+      - id: version
+        name: compute monotonic versionCode
+        run: |
+          ver="$ZERON_CUSTOM_VERSION"
+          core="${ver%%-*}"
+          IFS='.' read -r maj min pat cust <<< "$core"
+          cust="${cust:-0}"
+          code=$(( maj * 10000000 + min * 100000 + pat * 1000 + cust ))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "Android version=$ver versionCode=$code"
+      - name: assemble signed release APK
+        working-directory: apps/android
+        run: |
+          ./gradlew :app:assembleRelease -PzeronVersionCode="$VERSION_CODE" -PzeronVersionName="$ZERON_CUSTOM_VERSION" --console=plain --no-configuration-cache
+      - name: package and verify APK signature
+        run: |
+          mkdir -p out/android
+          apk="out/android/zeron-$ZERON_CUSTOM_VERSION-android-arm64.apk"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
+          (cd out/android && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
+          ls -lh out/android
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: custom-android-arm64
+          path: |
+            out/android/*.apk
+            out/android/*.apk.sha256
+          if-no-files-found: error
+      - name: remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/zeronplus-release.p12"
+
   release:
-    needs: [validate, windows, macos]
+    needs: [validate, windows, macos, android]
     if: >-
       always() &&
       inputs.publish_release &&
       needs.validate.result == 'success' &&
       (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped') &&
-      (needs.windows.result == 'success' || needs.macos.result == 'success')
+      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.android.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -252,16 +343,17 @@ jobs:
         with:
           tag_name: v${{ needs.validate.outputs.version }}
           name: Zeron+ v${{ needs.validate.outputs.version }}
-          make_latest: "true"
+          make_latest: "${{ contains(inputs.platforms, 'windows') && 'true' || 'false' }}"
           overwrite_files: true
           files: out/*
           body: |
             ## Zeron+ v${{ needs.validate.outputs.version }}
 
-            Custom desktop build on upstream Zeron `v0.3.39`. Unsigned Windows and ad-hoc macOS binaries, verified with Ed25519-signed manifests and mandatory SHA-256 checksums.
+            Custom build on upstream Zeron `v0.3.39`. Unsigned Windows and ad-hoc macOS binaries, verified with Ed25519-signed manifests and mandatory SHA-256 checksums, plus signed Android ARM64 APK (`cloud.bluedawn.zeronplus`).
 
             ### Quick install (avoids browser SmartScreen / Gatekeeper quarantine)
             - **Windows x64 (PowerShell):** `irm ${{ needs.validate.outputs.base_url }}/install.ps1 | iex`
             - **macOS Apple Silicon (Terminal):** `curl -fsSL ${{ needs.validate.outputs.base_url }}/install.sh | sh`
+            - **Android ARM64 (side-by-side with Play Store Zeron):** `zeron-${{ needs.validate.outputs.version }}-android-arm64.apk` (`cloud.bluedawn.zeronplus`)
 
             Full diff vs stock `v0.3.39`, install guides, and checksums: ${{ needs.validate.outputs.base_url }}

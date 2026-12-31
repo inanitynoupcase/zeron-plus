@@ -128,7 +128,7 @@ class VoiceController(
             intent ?: return false
             if (intent.action == ACTION_OPEN_STAGE) return true
             val data = intent.data ?: return false
-            return data.scheme == "zeron" && data.host == "voice"
+            return data.scheme == "zeronplus" && data.host == "voice"
         }
 
         fun message(reason: VoiceEndReason, host: String): String = when (reason) {

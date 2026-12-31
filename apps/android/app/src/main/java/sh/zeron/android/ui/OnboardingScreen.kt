@@ -514,7 +514,7 @@ private fun AgentsPage(model: AppModel, cloudWithheld: Boolean) {
 
 @Composable
 private fun NotificationsPage() {
-    Heading("Stay in the loop", "Get a notification when an agent finishes, needs an answer, or runs into trouble.")
+    Heading("Stay in the loop", "Push notifications for Zeron+ Android are coming in a future update. You can grant permission now so you're ready.")
     InfoRows(
         listOf(
             Triple(ZIcons.Check, "Finished", "A session is done"),

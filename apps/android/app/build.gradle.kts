@@ -9,11 +9,18 @@ val coreOut = repoRoot.resolve("target/android-core")
 val iconsOut = layout.buildDirectory.dir("generated/zeron-icons")
 val skipCore = providers.gradleProperty("zeronSkipCore").isPresent
 
-val workspaceVersion = Regex("(?m)^version = \"([^\"]+)\"")
-    .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0.0.0"
+val workspaceVersion = System.getenv("ZERON_CUSTOM_VERSION")?.takeIf { it.isNotBlank() }
+    ?: providers.gradleProperty("zeronVersionName").orNull?.takeIf { it.isNotBlank() }
+    ?: Regex("(?m)^version = \"([^\"]+)\"")
+        .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1)
+    ?: "0.0.0"
 val buildNumber = providers.gradleProperty("zeronVersionCode").orNull?.toInt() ?: 1
+val requireSigning = System.getenv("ZERON_ANDROID_REQUIRE_SIGNING") == "1"
 
 val releaseKeystore = System.getenv("ZERON_ANDROID_KEYSTORE")?.takeIf { file(it).exists() }
+if (requireSigning && releaseKeystore == null) {
+    throw GradleException("ZERON_ANDROID_REQUIRE_SIGNING=1 but release keystore is missing.")
+}
 
 val buildCore by tasks.registering(Exec::class) {
     description = "Builds crates/mobile for Android and generates Kotlin bindings."
@@ -44,7 +51,7 @@ android {
     ndkVersion = NDK_VERSION
 
     defaultConfig {
-        applicationId = "sh.zeron.android"
+        applicationId = "cloud.bluedawn.zeronplus"
         minSdk = 29
         targetSdk = 37
         versionCode = buildNumber

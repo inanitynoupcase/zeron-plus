@@ -52,7 +52,10 @@ import uniffi.zeron_core.authExchangeCode
 import uniffi.zeron_core.authListOrgs
 import uniffi.zeron_core.authProductionEdgeUrl
 import uniffi.zeron_core.authRefresh
+import uniffi.zeron_core.cancelLoopbackSignIn
 import uniffi.zeron_core.parseAuthCallback
+import uniffi.zeron_core.startLoopbackSignIn
+import uniffi.zeron_core.waitLoopbackSignIn
 import uniffi.zeron_core.workosAuthorizeUrl
 import java.io.File
 import java.util.UUID
@@ -295,6 +298,39 @@ class AppModel(private val app: Application) {
 
     private fun deviceName(): String =
         Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+
+    private var loopbackState: String? = null
+
+    suspend fun beginLoopbackSignIn(): String? {
+        loopbackState?.let { cancelLoopbackSignIn(it) }
+        loopbackState = null
+        signInError.value = null
+        return try {
+            val started = startLoopbackSignIn(BrowserReturns.SIGNED_IN)
+            loopbackState = started.state
+            authState = started.state
+            scope.launch {
+                try {
+                    val code = waitLoopbackSignIn(started.state)
+                    if (loopbackState == started.state) {
+                        loopbackState = null
+                        authState = null
+                        signIn(code)
+                    }
+                } catch (e: Exception) {
+                    if (loopbackState == started.state) {
+                        loopbackState = null
+                        authState = null
+                        signInError.value = e.message ?: "Sign-in was interrupted. Try again."
+                    }
+                }
+            }
+            started.authorizeUrl
+        } catch (e: Exception) {
+            signInError.value = "Could not start local sign-in listener on port 27641 (${e.message}). Close any competing sign-in and try again."
+            null
+        }
+    }
 
     fun beginSignIn(): String {
         val state = UUID.randomUUID().toString()

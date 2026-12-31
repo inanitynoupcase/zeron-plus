@@ -82,6 +82,59 @@ pub struct AuthTokens {
     pub refresh_token: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoopbackSignIn {
+    pub state: String,
+    pub port: u16,
+    pub authorize_url: String,
+}
+
+impl From<zc::auth::LoopbackSignIn> for LoopbackSignIn {
+    fn from(s: zc::auth::LoopbackSignIn) -> Self {
+        Self {
+            state: s.state,
+            port: s.port,
+            authorize_url: s.authorize_url,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PromptAssistMode {
+    Clean,
+    Sharpen,
+}
+
+impl From<PromptAssistMode> for zeron_proto::prompt_assist::PromptAssistMode {
+    fn from(m: PromptAssistMode) -> Self {
+        match m {
+            PromptAssistMode::Clean => Self::Clean,
+            PromptAssistMode::Sharpen => Self::Sharpen,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct PromptAssistContext {
+    pub project_name: Option<String>,
+    pub branch: Option<String>,
+    pub glossary: Vec<String>,
+    pub recent_user_messages: Vec<String>,
+    pub last_assistant_snippet: Option<String>,
+}
+
+impl From<PromptAssistContext> for zeron_proto::prompt_assist::PromptAssistContext {
+    fn from(c: PromptAssistContext) -> Self {
+        Self {
+            project_name: c.project_name,
+            branch: c.branch,
+            glossary: c.glossary,
+            recent_user_messages: c.recent_user_messages,
+            last_assistant_snippet: c.last_assistant_snippet,
+        }
+    }
+}
+
 impl From<zc::AuthTokens> for AuthTokens {
     fn from(t: zc::AuthTokens) -> Self {
         Self {

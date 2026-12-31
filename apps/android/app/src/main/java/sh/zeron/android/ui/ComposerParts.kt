@@ -11,8 +11,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,6 +86,9 @@ fun ComposerSurface(
     modifier: Modifier = Modifier,
     alwaysCard: Boolean = false,
     attach: Boolean = true,
+    normalizing: Boolean = false,
+    onClean: (() -> Unit)? = null,
+    onSharpen: (() -> Unit)? = null,
     focusRequester: FocusRequester = remember { FocusRequester() },
     chips: @Composable RowScope.() -> Unit = {},
 ) {
@@ -110,7 +115,7 @@ fun ComposerSurface(
                     }
                     BasicTextField(
                         model.value,
-                        { model.value = it },
+                        { model.updateValue(it) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         maxLines = if (card) 8 else 2,
@@ -127,7 +132,8 @@ fun ComposerSurface(
                     )
                 }
                 if (!card) {
-                    Spacer(Modifier.width(8.dp))
+                    NormalizeActions(model, normalizing, onClean, onSharpen)
+                    Spacer(Modifier.width(2.dp))
                     ActionButton(action, model.hasContent, onAction)
                     Spacer(Modifier.width(8.dp))
                 } else {
@@ -158,11 +164,56 @@ fun ComposerSurface(
                         verticalAlignment = Alignment.CenterVertically,
                         content = chips,
                     )
-                    Spacer(Modifier.width(8.dp))
+                    NormalizeActions(model, normalizing, onClean, onSharpen)
+                    Spacer(Modifier.width(2.dp))
                     ActionButton(action, model.hasContent, onAction)
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NormalizeActions(
+    model: ComposerModel,
+    normalizing: Boolean,
+    onClean: (() -> Unit)?,
+    onSharpen: (() -> Unit)?,
+) {
+    if (model.canUndoNormalize) {
+        Surface(
+            onClick = { model.undoNormalized() },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                ZIcon(ZIcons.Refresh, "Undo cleanup", Modifier.size(16.dp))
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+    }
+    if (onClean != null && model.text.isNotBlank()) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    enabled = !normalizing,
+                    onClick = { onClean() },
+                    onLongClick = { onSharpen?.invoke() ?: onClean() },
+                ),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                ZIcon(ZIcons.Magic, "Clean prompt (long press: Sharpen)", Modifier.size(17.dp))
+            }
+        }
+        Spacer(Modifier.width(6.dp))
     }
 }
 

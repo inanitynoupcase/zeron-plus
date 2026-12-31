@@ -28,6 +28,8 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,7 @@ import sh.zeron.android.core.AppModel
 @Composable
 fun SignInScreen(model: AppModel) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val error by model.signInError.collectAsState()
     val orgs by model.orgChoice.collectAsState()
     Column(
@@ -58,7 +61,7 @@ fun SignInScreen(model: AppModel) {
                 .background(colorResource(R.color.icon_background)),
         )
         Spacer(Modifier.height(32.dp))
-        Text("Zeron", style = MaterialTheme.typography.displayMedium)
+        Text("Zeron+", style = MaterialTheme.typography.displayMedium)
         Spacer(Modifier.height(10.dp))
         Text(
             "Follow and steer your coding agents from anywhere.",
@@ -69,8 +72,10 @@ fun SignInScreen(model: AppModel) {
         Spacer(Modifier.height(48.dp))
         Button(
             onClick = {
-                val url = model.beginSignIn()
-                CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(url))
+                scope.launch {
+                    val url = model.beginLoopbackSignIn() ?: return@launch
+                    CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(url))
+                }
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = ButtonDefaults.MediumContainerHeight),
             shapes = ButtonDefaults.shapes(),

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -80,6 +81,8 @@ import uniffi.zeron_core.ComposerState
 import uniffi.zeron_core.CoreClient
 import uniffi.zeron_core.InputRequest
 import uniffi.zeron_core.ModelInfo
+import uniffi.zeron_core.PromptAssistContext
+import uniffi.zeron_core.PromptAssistMode
 import uniffi.zeron_core.QueueGate
 import uniffi.zeron_core.QueueItem
 import uniffi.zeron_core.SandboxLevel
@@ -88,6 +91,7 @@ import uniffi.zeron_core.SessionHandle
 import uniffi.zeron_core.SessionRow
 import uniffi.zeron_core.UserInputAnswer
 import uniffi.zeron_core.fallbackModels
+import uniffi.zeron_core.normalizePrompt
 import uniffi.zeron_core.reasoningLabel
 
 private enum class Delivery(val label: String) { Queue("Queue"), Steer("Steer"), Interrupt("Stop & send") }
@@ -125,6 +129,47 @@ fun Composer(
     var renewal by remember { mutableStateOf<Job?>(null) }
     var stash by remember { mutableStateOf<Pair<String, List<StagedImage>>?>(null) }
     var editPending by remember { mutableStateOf(false) }
+    var normalizing by remember { mutableStateOf(false) }
+    var normalizePreview by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingApply by remember { mutableStateOf<String?>(null) }
+
+    fun runNormalize(mode: PromptAssistMode) {
+        if (normalizing) return
+        val raw = draft.text
+        if (raw.isBlank()) return
+        val apiKey = model.credentials.geminiApiKey
+        if (apiKey.isNullOrBlank()) {
+            error = "Add a Gemini API key in Settings → Prompt & Voice to use Clean/Sharpen."
+            return
+        }
+        val capturedRev = draft.rev
+        val capturedEdit = editingId
+        val ctx = PromptAssistContext(
+            projectName = row?.project?.name,
+            branch = row?.branch,
+            glossary = emptyList(),
+            recentUserMessages = emptyList(),
+            lastAssistantSnippet = null,
+        )
+        normalizing = true
+        error = null
+        scope.launch {
+            try {
+                val out = normalizePrompt(apiKey, raw, mode, ctx)
+                if (mode == PromptAssistMode.SHARPEN) {
+                    normalizePreview = "Sharpened prompt" to out
+                } else if (draft.rev == capturedRev && editingId == capturedEdit && draft.value.composition == null) {
+                    if (out != raw) draft.applyNormalized(out)
+                } else {
+                    pendingApply = out
+                }
+            } catch (e: Exception) {
+                error = "Couldn't clean prompt: ${e.message}"
+            } finally {
+                normalizing = false
+            }
+        }
+    }
 
     fun restoreStash() {
         stash?.let { (text, images) ->
@@ -248,6 +293,32 @@ fun Composer(
                 restoreStash()
             })
         }
+        pendingApply?.let { ready ->
+            StatusBanner("Cleaned prompt ready", "Apply" to {
+                draft.applyNormalized(ready)
+                pendingApply = null
+            })
+        }
+        normalizePreview?.let { (title, body) ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { normalizePreview = null },
+                title = { Text(title) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(body, style = MaterialTheme.typography.bodyMedium)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        draft.applyNormalized(body)
+                        normalizePreview = null
+                    }) { Text("Apply") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { normalizePreview = null }) { Text("Cancel") }
+                },
+            )
+        }
         ComposerSurface(
             model = draft,
             placeholder = if (editingId != null) "Edit queued message" else "Message ${row?.harnessLabel ?: "the agent"}",
@@ -259,6 +330,9 @@ fun Composer(
             },
             onAction = { if (editingId == null && running && !draft.hasContent) runCatching { handle.interrupt() } else send() },
             attach = editingId == null,
+            normalizing = normalizing,
+            onClean = { runNormalize(PromptAssistMode.CLEAN) },
+            onSharpen = { runNormalize(PromptAssistMode.SHARPEN) },
             focusRequester = focus,
         ) {
             if (running && editingId == null) DeliveryChip(delivery, canSteer) { delivery = it }

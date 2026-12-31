@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,17 +32,61 @@ class StagedImage(val id: String, val name: String, val bytes: ByteArray, val th
 @Stable
 class ComposerModel(initial: String = "") {
     var value by mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    var rev by mutableLongStateOf(0L)
+        private set
+    private var undoRaw by mutableStateOf<String?>(null)
+    private var undoApplied by mutableStateOf<String?>(null)
     val images = mutableStateListOf<StagedImage>()
     private val tokens = LinkedHashMap<String, FileMatch>()
 
     val text: String get() = value.text
     val hasContent: Boolean get() = value.text.isNotBlank() || images.isNotEmpty()
+    val canUndoNormalize: Boolean get() = undoRaw != null && value.text == undoApplied
+
+    fun updateValue(next: TextFieldValue) {
+        if (next.text != value.text) {
+            rev++
+            if (next.text != undoApplied) {
+                undoRaw = null
+                undoApplied = null
+            }
+        }
+        value = next
+    }
 
     fun setText(s: String) {
+        if (s != value.text) rev++
         value = TextFieldValue(s, TextRange(s.length))
     }
 
+    fun applyNormalized(newText: String) {
+        val raw = value.text
+        val oldSelection = value.selection
+        val clampedStart = oldSelection.start.coerceIn(0, newText.length)
+        val clampedEnd = oldSelection.end.coerceIn(clampedStart, newText.length)
+        undoRaw = raw
+        undoApplied = newText
+        rev++
+        value = TextFieldValue(newText, TextRange(clampedStart, clampedEnd))
+    }
+
+    fun undoNormalized() {
+        val raw = undoRaw ?: return
+        if (value.text != undoApplied) {
+            undoRaw = null
+            undoApplied = null
+            return
+        }
+        val clamped = value.selection.start.coerceIn(0, raw.length)
+        undoRaw = null
+        undoApplied = null
+        rev++
+        value = TextFieldValue(raw, TextRange(clamped))
+    }
+
     fun clear() {
+        undoRaw = null
+        undoApplied = null
         setText("")
         images.clear()
         tokens.clear()
@@ -74,6 +119,7 @@ class ComposerModel(initial: String = "") {
         val t = value.text
         val cursor = value.selection.start
         val next = t.substring(0, start) + token + " " + t.substring(cursor)
+        rev++
         value = TextFieldValue(next, TextRange(start + token.length + 1))
     }
 

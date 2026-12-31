@@ -15,6 +15,164 @@ pub const PRODUCTION_EDGE_URL: &str = "https://edge.zeron.sh";
 pub const WORKOS_CLIENT_ID: &str = "client_01KWD0EAKZKD50YCQJNYSRE4BY";
 pub const WORKOS_API_BASE: &str = "https://api.workos.com";
 pub const CALLBACK_SCHEME: &str = "zeron";
+pub const PLUS_CALLBACK_SCHEME: &str = "zeronplus";
+pub const LOOPBACK_CALLBACK_PORT: u16 = 27641;
+const LOOPBACK_TTL: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoopbackSignIn {
+    pub state: String,
+    pub port: u16,
+    pub authorize_url: String,
+}
+
+struct PendingLoopback {
+    rx: Option<tokio::sync::oneshot::Receiver<Result<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn loopback_flows() -> &'static Mutex<std::collections::HashMap<String, PendingLoopback>> {
+    static FLOWS: OnceLock<Mutex<std::collections::HashMap<String, PendingLoopback>>> =
+        OnceLock::new();
+    FLOWS.get_or_init(Default::default)
+}
+
+pub fn workos_loopback_authorize_url(state: &str, port: u16) -> String {
+    format!(
+        "{WORKOS_API_BASE}/user_management/authorize?response_type=code&client_id={}&redirect_uri={}&provider=authkit&state={}",
+        percent_encode(WORKOS_CLIENT_ID),
+        percent_encode(&format!("http://127.0.0.1:{port}/callback")),
+        percent_encode(state),
+    )
+}
+
+pub async fn start_loopback_sign_in(done_url: &str) -> Result<LoopbackSignIn> {
+    start_loopback_sign_in_on_port(LOOPBACK_CALLBACK_PORT, done_url).await
+}
+
+async fn start_loopback_sign_in_on_port(port: u16, done_url: &str) -> Result<LoopbackSignIn> {
+    use tokio::io::AsyncWriteExt;
+    cancel_all_loopback();
+    let done = done_url.trim().to_owned();
+    let safe_done = if done.starts_with("zeronplus://") || done.starts_with("zeron://") {
+        done
+    } else {
+        format!("{PLUS_CALLBACK_SCHEME}://signed-in")
+    };
+    let listener = crate::runtime::run(async move {
+        tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(|e| ClientError::Internal(format!("loopback bind failed on port {port}: {e}")))
+    })
+    .await?;
+    let bound_port = listener
+        .local_addr()
+        .map_err(|e| ClientError::Internal(e.to_string()))?
+        .port();
+    let state = crate::new_id();
+    let authorize_url = workos_loopback_authorize_url(&state, bound_port);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let expected_state = state.clone();
+    let task = crate::runtime::shared().spawn(async move {
+        let mut tx = Some(tx);
+        let outcome = tokio::time::timeout(LOOPBACK_TTL, async {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                };
+                let Some(target) = crate::provider_login::read_request_target(&mut socket).await
+                else {
+                    continue;
+                };
+                if !target.starts_with("/callback") {
+                    let resp = crate::provider_login::http_response("404 Not Found", &[], "");
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    continue;
+                }
+                match parse_auth_callback(&format!("http://127.0.0.1:{bound_port}{target}")) {
+                    Some(AuthCallback::Code { code, state })
+                        if state.as_deref() == Some(expected_state.as_str()) =>
+                    {
+                        let html = "<!doctype html><html><body><p>Sign-in complete. Returning to Zeron+...</p></body></html>";
+                        let resp = crate::provider_login::http_response(
+                            "302 Found",
+                            &[
+                                ("Location", safe_done.as_str()),
+                                ("Content-Type", "text/html; charset=utf-8"),
+                            ],
+                            html,
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                        return Ok(code);
+                    }
+                    Some(AuthCallback::Error { error, description }) => {
+                        let msg = description.unwrap_or(error);
+                        let resp = crate::provider_login::http_response(
+                            "400 Bad Request",
+                            &[("Content-Type", "text/plain; charset=utf-8")],
+                            "Sign-in failed. Return to Zeron+ and try again.",
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                        return Err(ClientError::Auth(msg));
+                    }
+                    _ => {
+                        let resp = crate::provider_login::http_response(
+                            "400 Bad Request",
+                            &[("Content-Type", "text/plain; charset=utf-8")],
+                            "Unknown sign-in request.",
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                }
+            }
+        })
+        .await;
+        let result = match outcome {
+            Ok(inner) => inner,
+            Err(_) => Err(ClientError::Auth("Sign-in timed out. Try again.".into())),
+        };
+        if let Some(sender) = tx.take() {
+            let _ = sender.send(result);
+        }
+    });
+    lock(loopback_flows()).insert(
+        state.clone(),
+        PendingLoopback {
+            rx: Some(rx),
+            task,
+        },
+    );
+    Ok(LoopbackSignIn {
+        state,
+        port: bound_port,
+        authorize_url,
+    })
+}
+
+pub async fn wait_loopback_sign_in(state: &str) -> Result<String> {
+    let rx = lock(loopback_flows())
+        .get_mut(state)
+        .and_then(|entry| entry.rx.take())
+        .ok_or_else(|| ClientError::Auth("No pending loopback sign-in for that state".into()))?;
+    let res = rx
+        .await
+        .map_err(|_| ClientError::Auth("Sign-in was cancelled".into()))?;
+    lock(loopback_flows()).remove(state);
+    res
+}
+
+pub fn cancel_loopback_sign_in(state: &str) {
+    if let Some(entry) = lock(loopback_flows()).remove(state) {
+        entry.task.abort();
+    }
+}
+
+fn cancel_all_loopback() {
+    for (_, entry) in lock(loopback_flows()).drain() {
+        entry.task.abort();
+    }
+}
 
 fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -544,5 +702,47 @@ mod tests {
         assert!(jwt_expired(jwt, 1000 - EARLY_REFRESH_SECS + 1));
         assert!(!jwt_expired(jwt, 900));
         assert!(!jwt_expired("not-a-jwt", i64::MAX));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loopback_sign_in_accepts_matching_state_and_redirects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let started = start_loopback_sign_in_on_port(0, "zeronplus://signed-in")
+            .await
+            .unwrap();
+        assert!(started.authorize_url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A"));
+
+        let port = started.port;
+        let state = started.state.clone();
+        let bad = tokio::spawn(async move {
+            let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            s.write_all(b"GET /callback?code=wrong&state=bad HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut buf = vec![0u8; 512];
+            let n = s.read(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        })
+        .await
+        .unwrap();
+        assert!(bad.starts_with("HTTP/1.1 400"), "got: {bad}");
+
+        let ok = tokio::spawn(async move {
+            let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let req = format!(
+                "GET /callback?code=goodcode&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+            );
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = vec![0u8; 1024];
+            let n = s.read(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        })
+        .await
+        .unwrap();
+        assert!(ok.starts_with("HTTP/1.1 302"), "got: {ok}");
+        assert!(ok.contains("Location: zeronplus://signed-in"), "got: {ok}");
+
+        let code = wait_loopback_sign_in(&started.state).await.unwrap();
+        assert_eq!(code, "goodcode");
     }
 }

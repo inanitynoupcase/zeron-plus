@@ -85,6 +85,22 @@ class CredentialStore(context: Context) {
         prefs.edit().clear().apply()
     }
 
+    var geminiApiKey: String?
+        get() = prefs.getString("geminiApiKeySealed", null)?.let { open(it) }?.takeIf { it.isNotBlank() }
+        set(value) {
+            val trimmed = value?.trim().orEmpty()
+            if (trimmed.isEmpty()) {
+                prefs.edit().remove("geminiApiKeySealed").apply()
+            } else {
+                prefs.edit().putString("geminiApiKeySealed", seal(trimmed)).apply()
+            }
+        }
+
+    fun geminiKeyHint(): String? {
+        val key = geminiApiKey ?: return null
+        return if (key.length >= 12) "${key.take(4)}…${key.takeLast(4)}" else "••••"
+    }
+
     data class Profile(val name: String? = null, val email: String? = null, val orgName: String? = null)
 
     var profile: Profile

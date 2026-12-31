@@ -506,6 +506,43 @@ pub fn auth_callback_scheme() -> String {
 }
 
 #[uniffi::export]
+pub fn auth_plus_callback_scheme() -> String {
+    zc::auth::PLUS_CALLBACK_SCHEME.to_owned()
+}
+
+#[uniffi::export]
+pub async fn start_loopback_sign_in(done_url: String) -> CoreResult<LoopbackSignIn> {
+    zc::auth::start_loopback_sign_in(&done_url)
+        .await
+        .map(Into::into)
+        .map_err(Into::into)
+}
+
+#[uniffi::export]
+pub async fn wait_loopback_sign_in(state: String) -> CoreResult<String> {
+    zc::auth::wait_loopback_sign_in(&state)
+        .await
+        .map_err(Into::into)
+}
+
+#[uniffi::export]
+pub fn cancel_loopback_sign_in(state: String) {
+    zc::auth::cancel_loopback_sign_in(&state);
+}
+
+#[uniffi::export]
+pub async fn normalize_prompt(
+    api_key: String,
+    raw: String,
+    mode: PromptAssistMode,
+    ctx: PromptAssistContext,
+) -> CoreResult<String> {
+    zc::prompt_assist::normalize_prompt(&api_key, &raw, mode.into(), &ctx.into())
+        .await
+        .map_err(Into::into)
+}
+
+#[uniffi::export]
 pub fn workos_authorize_url(state: String) -> String {
     zc::auth::workos_authorize_url(&state)
 }

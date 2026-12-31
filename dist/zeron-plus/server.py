@@ -15,7 +15,7 @@ SLUG_PATH = BASE_DIR / "feed-slug.txt"
 SLUG = SLUG_PATH.read_text(encoding="utf-8").strip() if SLUG_PATH.is_file() else ""
 
 MANIFEST_RE = re.compile(r"^manifest(?:-[0-9A-Za-z._-]+)?\.json(?:\.sig)?$")
-ASSET_RE = re.compile(r"^zeron-[0-9A-Za-z._-]+\.(?:zip|exe|dmg|tar\.gz)$")
+ASSET_RE = re.compile(r"^zeron-[0-9A-Za-z._-]+\.(?:zip|exe|dmg|tar\.gz|apk)$")
 CHUNK = 1024 * 1024
 
 STATIC_TYPES = {

@@ -29,6 +29,10 @@ if command -v cargo-ndk >/dev/null && [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
   first="$(set -- ${ZERON_ANDROID_ABIS:-arm64-v8a x86_64}; echo "$1")"
   LIB="$OUT/jniLibs/$first/libzeron_mobile.so"
 else
+  if [[ "${ZERON_ANDROID_PROFILE:-mobile}" == "mobile-dist" ]]; then
+    echo "error: cargo-ndk and ANDROID_NDK_HOME are required for mobile-dist release builds" >&2
+    exit 1
+  fi
   echo "note: cargo-ndk / ANDROID_NDK_HOME not found — skipped the .so build"
   cargo build --locked -p zeron-mobile --lib --profile mobile
   LIB="$ROOT/target/mobile/libzeron_mobile.$([[ "$(uname)" == Darwin ]] && echo dylib || echo so)"
