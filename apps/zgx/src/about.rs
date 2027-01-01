@@ -121,8 +121,7 @@ impl Desktop {
         let status = self.status.borrow();
         let status = status.as_ref()?;
         let latest = status.update_available.then(|| status.latest_version.clone()).flatten()?;
-        if let InstallKind::MacApp { bundle } = &self.install
-            && let Some(on_disk) = zeron_update::bundle_app_version(bundle)
+        if let Some(on_disk) = on_disk_version(&self.install)
             && already_there(&on_disk, &latest, APP_VERSION)
         {
             return None;
@@ -297,8 +296,9 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
         }
     });
     let a = about.clone();
-    host.async_action("about.apply", move |_| {
+    host.async_action("about.apply", move |args| {
         let a = a.clone();
+        let force = args.field("force").is_some_and(Value::truthy);
         async move {
             let desktop = a.desktop.borrow().clone();
             if let Some(desktop) = desktop {
@@ -306,24 +306,33 @@ pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
                     eprintln!("zeron-zgx: updates: held: {why}");
                     return Err("held".to_string());
                 }
-                let moved_on = moved_on_to(&a.status.borrow(), APP_VERSION);
-                if let (Some(version), InstallKind::MacApp { bundle }) = (moved_on, &desktop.install) {
-                    zeron_update::relaunch_after_exit(std::path::Path::new("/usr/bin/open"), bundle);
+                let moved_on = moved_on_or_on_disk(&a.status.borrow(), &desktop.install, APP_VERSION);
+                if let Some(version) = moved_on
+                    && supports_moved_on_relaunch(&desktop.install)
+                {
+                    relaunch_installed_ui(&desktop.install)?;
                     if let Some(windows) = a.windows.borrow().as_ref() {
                         windows.quit();
                     }
                     return Ok(Value::record([("version", Value::from(version.as_str()))]));
                 }
-                if matches!(*desktop.flow.borrow(), Flow::Ready { .. }) {
-                    if crate::chat::any_running() {
+                if let Flow::Ready { version: ready_version, .. } = desktop.flow.borrow().clone() {
+                    if !force && crate::chat::any_running() {
                         eprintln!("zeron-zgx: updates: deferring restart while a session is active");
                         return Err("busy".to_string());
                     }
-                    let version = desktop.install_for_restart().map_err(|message| {
-                        eprintln!("zeron-zgx: updates: install failed: {message}");
-                        publish();
-                        "failed".to_string()
-                    })?;
+                    let version = if supports_moved_on_relaunch(&desktop.install)
+                        && on_disk_version(&desktop.install).is_some_and(|d| d == ready_version && d != APP_VERSION)
+                    {
+                        relaunch_installed_ui(&desktop.install)?;
+                        ready_version
+                    } else {
+                        desktop.install_for_restart().map_err(|message| {
+                            eprintln!("zeron-zgx: updates: install failed: {message}");
+                            publish();
+                            "failed".to_string()
+                        })?
+                    };
                     publish();
                     let engine = engine::get();
                     if engine.config().is_some_and(|c| c.follows_bundle()) {
@@ -427,6 +436,56 @@ fn already_there(on_disk: &str, offered: &str, open: &str) -> bool {
     on_disk != open && !zeron_update::version_newer(offered, on_disk)
 }
 
+fn supports_moved_on_relaunch(install: &InstallKind) -> bool {
+    match install {
+        InstallKind::MacApp { .. } => true,
+        #[cfg(windows)]
+        InstallKind::WindowsPortable { .. } => true,
+        _ => false,
+    }
+}
+
+fn on_disk_version(install: &InstallKind) -> Option<String> {
+    match install {
+        InstallKind::MacApp { bundle } => zeron_update::bundle_app_version(bundle),
+        #[cfg(windows)]
+        InstallKind::WindowsPortable { directory } => {
+            zeron_update::windows::installed_version_on_disk(directory)
+        }
+        _ => None,
+    }
+}
+
+fn relaunch_installed_ui(install: &InstallKind) -> Result<(), String> {
+    match install {
+        InstallKind::MacApp { bundle } => {
+            zeron_update::relaunch_after_exit(std::path::Path::new("/usr/bin/open"), bundle);
+            Ok(())
+        }
+        #[cfg(windows)]
+        InstallKind::WindowsPortable { directory } => {
+            zeron_update::windows::relaunch_after_exit(directory).map_err(|e| {
+                eprintln!("zeron-zgx: updates: relaunch failed: {e:#}");
+                "failed".to_string()
+            })
+        }
+        _ => Err("unmanaged".to_string()),
+    }
+}
+
+fn moved_on_or_on_disk(status: &Json, install: &InstallKind, app_version: &str) -> Option<String> {
+    if let Some(v) = moved_on_to(status, app_version) {
+        return Some(v);
+    }
+    if supports_moved_on_relaunch(install)
+        && let Some(disk) = on_disk_version(install)
+        && zeron_update::version_newer(&disk, app_version)
+    {
+        return Some(disk);
+    }
+    None
+}
+
 fn moved_on_to(status: &Json, app_version: &str) -> Option<String> {
     let update = &status["update"];
     let target = update["targetVersion"].as_str()?;
@@ -492,8 +551,8 @@ impl About {
         if let Some(desktop) = &desktop {
             fields.retain(|(key, _)| !matches!(*key, "self_updating" | "channels" | "switch" | "flow"));
             desktop.fields(&mut fields);
-            if matches!(desktop.install, InstallKind::MacApp { .. })
-                && let Some(version) = moved_on_to(&status, APP_VERSION)
+            if supports_moved_on_relaunch(&desktop.install)
+                && let Some(version) = moved_on_or_on_disk(&status, &desktop.install, APP_VERSION)
             {
                 fields.push(("moved_on_to", Value::from(version.as_str())));
             }
@@ -607,5 +666,20 @@ mod tests {
         assert_eq!(moved_on_to(&status("inProgress", "0.3.0"), "0.2.0"), None);
         assert_eq!(moved_on_to(&status("rolledBack", "0.3.0"), "0.2.0"), None);
         assert_eq!(moved_on_to(&json!({ "currentVersion": "0.3.0" }), "0.2.0"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_portable_supports_moved_on_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = InstallKind::WindowsPortable { directory: dir.path().to_path_buf() };
+        assert!(supports_moved_on_relaunch(&install));
+        assert_eq!(moved_on_or_on_disk(&json!({}), &install, "0.3.39.4"), None);
+        std::fs::write(dir.path().join("zeron-version"), "0.3.39.5\n").unwrap();
+        assert_eq!(
+            moved_on_or_on_disk(&json!({}), &install, "0.3.39.4").as_deref(),
+            Some("0.3.39.5")
+        );
+        assert_eq!(moved_on_or_on_disk(&json!({}), &install, "0.3.39.5"), None);
     }
 }

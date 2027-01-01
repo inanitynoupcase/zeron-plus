@@ -3486,6 +3486,25 @@ where
     })
 }
 
+pub fn installed_version_on_disk(directory: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(directory.join(VERSION_FILE)).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+pub fn relaunch_after_exit(directory: &Path) -> anyhow::Result<()> {
+    let installed = directory.join("zeron.exe");
+    std::process::Command::new(&installed)
+        .args(["--wait-for-exit", &std::process::id().to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .context("relaunching updated application")?;
+    Ok(())
+}
+
 /// [`apply`], the completion lock held already.
 fn apply_locked(staged: &Path, directory: &Path, relaunch: bool) -> anyhow::Result<()> {
     use std::os::windows::io::AsHandle as _;
@@ -3534,14 +3553,7 @@ fn apply_locked(staged: &Path, directory: &Path, relaunch: bool) -> anyhow::Resu
     refresh_installer_version(directory, &version);
     let _ = std::fs::write(directory.join(VERSION_FILE), &version);
     if relaunch {
-        std::process::Command::new(&installed)
-            .args(["--wait-for-exit", &std::process::id().to_string()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .context("relaunching updated application")?;
+        relaunch_after_exit(directory)?;
     }
     cleanup_applied_stage_files(staged);
     Ok(())

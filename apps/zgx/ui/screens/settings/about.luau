@@ -56,6 +56,7 @@ export type About = {
 	flow: string?,
 	flow_version: string?,
 	flow_error: string?,
+	moved_on_to: string?,
 	blocker: string?,
 }
 
@@ -145,6 +146,8 @@ function M.describe(a: About, doing: string): Update
 		local mine = a.app_version
 		if doing == "checking" then
 			return { title = s("checking"), line = s("checking_line") }
+		elseif a.moved_on_to then
+			return { title = s("ready", { version = a.moved_on_to }), line = s("ready_line"), action = s("restart"), accent = true }
 		elseif a.flow == "downloading" then
 			return { title = s("downloading", { version = a.flow_version or "" }), line = s("downloading_line") }
 		elseif doing == "busy" and a.flow == "ready" then

@@ -310,9 +310,19 @@ local function label_of(r: any): string
 end
 
 local function failed(what: string, err: any)
+	local raw = if type(err) == "string"
+		then err
+		elseif type(err) == "table" and type(err.message) == "string" then err.message
+		else nil
+	local body: string? = if raw == "busy"
+		then locale.s("settings.about.state.busy_line")
+		elseif raw == "offline" then locale.s("settings.about.state.offline_line")
+		elseif raw == "failed" then locale.s("settings.about.state.failed_line")
+		elseif raw == "current" then locale.s("settings.about.state.up_to_date")
+		else raw
 	toast.show {
 		title = locale.s("shell.updates.failed_named", { name = what }),
-		body = if type(err) == "string" then err else nil,
+		body = body,
 		tone = "danger",
 	}
 end
@@ -337,7 +347,7 @@ local function act(r: any, close: () -> ())
 			asked_this_run = true
 			restarted_from:set(about_now and about_now.app_version)
 		end
-		ui.call("about.apply", {}):after(function() end, function(err: any)
+		ui.call("about.apply", { force = a == "restart" }):after(function() end, function(err: any)
 			asked_this_run = false
 			restarted_from:set(nil)
 			failed(name, err)
