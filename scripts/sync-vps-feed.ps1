@@ -140,6 +140,38 @@ try {
         }
     }
 
+    $newPlatforms = @{}
+    foreach ($a in $artifacts) {
+        if ($a.platform) { $newPlatforms[[string]$a.platform] = $true }
+    }
+    $allowedPrefix = "https://github.com/$Repo/releases/download/"
+    try {
+        $prevInfo = Invoke-RestMethod -UseBasicParsing -Uri "$PublicBaseUrl/release-info.json" -TimeoutSec 10
+        if ($prevInfo -and $prevInfo.artifacts) {
+            foreach ($old in $prevInfo.artifacts) {
+                $oldName = [string]$old.name
+                $oldPlat = [string]$old.platform
+                $oldUrl = [string]$old.url
+                if (-not $newPlatforms.ContainsKey($oldPlat) -and
+                    -not $routes.Contains($oldName) -and
+                    $oldName -match '^zeron-.*\.(zip|exe|dmg|tar\.gz|apk)$' -and
+                    $oldUrl.StartsWith($allowedPrefix)) {
+                    $routes[$oldName] = $oldUrl
+                    $artifacts += [ordered]@{
+                        name     = $oldName
+                        platform = $oldPlat
+                        bytes    = [int64]$old.bytes
+                        sha256   = [string]$old.sha256
+                        url      = $oldUrl
+                    }
+                    Write-Host "Preserved unchanged $oldPlat artifact from live feed: $oldName" -ForegroundColor Cyan
+                }
+            }
+        }
+    } catch {
+        Write-Host "Note: could not fetch previous release-info.json to preserve other platforms: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+
     $infoObj = [ordered]@{
         version           = $version
         baseVersion       = $baseVersion
